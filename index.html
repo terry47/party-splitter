@@ -76,11 +76,25 @@
     th, td { text-align: left; padding: 8px 6px; border-bottom: 1px solid var(--border-color); vertical-align: middle; }
     th { color: var(--text-sub); }
     .text-right { text-align: right; }
+    .member-actions { display: flex; justify-content: flex-end; gap: 6px; }
+    .member-action-icon { margin-right: 4px; }
     .total-banner { background: #0f172a; padding: 10px 14px; border-radius: 8px; margin-bottom: 12px; display: flex; justify-content: space-between; align-items: center; border: 1px solid var(--border-color); }
     .total-banner span { font-size: 1.1rem; color: var(--accent); font-weight: bold; }
     .settlement-box { background: #0f172a; border-left: 4px solid var(--accent); padding: 10px; border-radius: 4px; font-family: monospace; font-size: 0.9rem; white-space: pre-wrap; margin-top: 10px; }
     .flex-row { display: flex; gap: 8px; align-items: center; }
     .json-panel { background: #0f172a; padding: 10px; border-radius: 6px; margin-top: 10px; border: 1px dashed var(--border-color); display: none; }
+
+    @media (max-width: 480px) {
+      table { font-size: 0.75rem; }
+      th, td { padding: 4px 2px; }
+      .member-actions { gap: 6px; }
+      .member-actions .btn-info { min-height: 36px; padding: 6px 8px; font-size: 0.75rem; border-radius: 6px; }
+      .member-action-icon { display: none; }
+    }
+    @media (max-width: 380px) {
+      .member-actions { flex-direction: column; align-items: stretch; gap: 4px; }
+      .member-actions .btn-info { width: 100%; }
+    }
   </style>
 </head>
 <body>
@@ -271,11 +285,14 @@
         paymentPlaceholder: "例如：Eddy FPS 91234567 / PayMe link",
         btnCopyWhatsApp: "📋 複製完整結算明細表 (WhatsApp)",
 
-        btnBreakdown: "🔍 查閱",
+        btnBreakdown: "查閱",
+        btnCopyBreakdown: "複製",
         breakdownTitle: "的消費明細 Break Down",
         breakdownItemPaid: "代付項目",
         breakdownItemSplit: "參與分攤項目",
         breakdownNoData: "尚無相關消費紀錄",
+        alertBreakdownCopySuccess: "已成功複製成員消費明細至剪貼簿！",
+        alertCopyFailure: "複製失敗，請檢查瀏覽器剪貼簿權限後再試。",
 
         collectorSuffix: " (大掌櫃)",
         allSettled: "🎉 全部結清，無需過數！",
@@ -356,11 +373,14 @@
         paymentPlaceholder: "e.g., Eddy FPS 91234567 / PayMe link",
         btnCopyWhatsApp: "📋 Copy WhatsApp Summary Report",
 
-        btnBreakdown: "🔍 View",
+        btnBreakdown: "View",
+        btnCopyBreakdown: "Copy",
         breakdownTitle: "'s Expense Breakdown",
         breakdownItemPaid: "Items Paid For",
         breakdownItemSplit: "Items Split In",
         breakdownNoData: "No expense records",
+        alertBreakdownCopySuccess: "Member breakdown copied to clipboard!",
+        alertCopyFailure: "Copy failed. Check your browser clipboard permissions and try again.",
 
         collectorSuffix: " (Collector)",
         allSettled: "🎉 All settled, no transfers needed!",
@@ -764,7 +784,7 @@
       return m ? m.name : t.unknownMember;
     }
 
-    function showMemberBreakdown(memberId) {
+    function getMemberBreakdownText(memberId) {
       const t = i18nConfig[currentLang];
       const memberName = getMemberName(memberId);
       
@@ -786,7 +806,7 @@
         }
       });
 
-      let msg = `📌 ${memberName} ${t.breakdownTitle}\n\n`;
+      let msg = `📌 ${memberName}${currentLang === 'en' ? '' : ' '}${t.breakdownTitle}\n\n`;
       msg += `💳 ${t.breakdownItemPaid} (Total $${Math.round(totalPaid)}):\n`;
       msg += paidItems.length > 0 ? paidItems.join('\n') + '\n\n' : `  (${t.breakdownNoData})\n\n`;
       
@@ -797,7 +817,23 @@
       const netStr = net >= 0 ? `+$${Math.round(net)}` : `-$${Math.round(-net)}`;
       msg += `------------------------\n📊 ${t.thNet}: ${netStr}`;
 
-      alert(msg);
+      return msg;
+    }
+
+    function showMemberBreakdown(memberId) {
+      alert(getMemberBreakdownText(memberId));
+    }
+
+    function copyMemberBreakdown(memberId) {
+      const t = i18nConfig[currentLang];
+      if (!navigator.clipboard || !navigator.clipboard.writeText) {
+        alert(t.alertCopyFailure);
+        return;
+      }
+
+      navigator.clipboard.writeText(getMemberBreakdownText(memberId))
+        .then(() => alert(t.alertBreakdownCopySuccess))
+        .catch(() => alert(t.alertCopyFailure));
     }
 
     function renderItems() {
@@ -881,7 +917,10 @@
                 ${net >= 0 ? '+' : ''}$${Math.round(net)}
               </td>
               <td class="text-right">
-                <button class="btn-info" onclick="showMemberBreakdown('${m.id}')">${t.btnBreakdown}</button>
+                <div class="member-actions">
+                  <button class="btn-info" onclick="showMemberBreakdown('${m.id}')"><span class="member-action-icon" aria-hidden="true">🔍</span>${t.btnBreakdown}</button>
+                  <button class="btn-info" onclick="copyMemberBreakdown('${m.id}')"><span class="member-action-icon" aria-hidden="true">📋</span>${t.btnCopyBreakdown}</button>
+                </div>
               </td>
             </tr>
           `;
