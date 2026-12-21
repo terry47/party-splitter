@@ -132,7 +132,7 @@
     .member-guide { background: var(--surface); border: 1px solid var(--border-color); border-radius: 8px; padding: 12px; margin-bottom: 12px; }
     .member-guide a { display: inline-block; background: var(--primary); color: var(--button-text); border-radius: 6px; padding: 8px 12px; font-weight: bold; margin-top: 8px; text-decoration: none; }
     .member-guide a:hover { background: var(--primary-hover); }
-    input[type="text"]:focus-visible, input[type="number"]:focus-visible, select:focus-visible, textarea:focus-visible, button:focus-visible, a:focus-visible {
+    input[type="text"]:focus-visible, input[type="number"]:focus-visible, select:focus-visible, textarea:focus-visible, button:focus-visible, a:focus-visible, summary:focus-visible {
       outline: 2px solid var(--primary);
       outline-offset: 2px;
     }
@@ -187,6 +187,9 @@
     .flex-row { display: flex; gap: 8px; align-items: center; }
     .json-panel { background: var(--surface); padding: 10px; border-radius: 6px; margin-top: 10px; border: 1px dashed var(--border-color); display: none; }
     .archive-summary { cursor: pointer; font-weight: bold; }
+    .settings-summary { cursor: pointer; }
+    .settings-summary h2 { display: inline; margin: 0; padding: 0; border: 0; }
+    #partySettings[open] > .settings-summary { border-bottom: 1px solid var(--border-color); padding-bottom: 6px; margin-bottom: 12px; }
     .mobile-member-button, .member-mobile-meta { display: none; }
     #memberDialog { border: 1px solid var(--border-color); border-radius: 12px; background: var(--card-bg); color: var(--text-main); padding: 0; margin: auto; width: min(94vw, 540px); max-height: 85dvh; }
     #memberDialog[open] { display: flex; flex-direction: column; }
@@ -300,11 +303,11 @@
   <div id="legacyFundNotice" class="card" style="display:none;" data-i18n="legacyFundNotice"></div>
   <!-- 2. 消費項目 -->
   <div id="expenseCard" class="card">
-    <h2 id="formTitle" data-i18n="sec2TitleAdd">新增消費項目</h2>
+    <h2 id="formTitle" data-i18n="sec2TitleAdd">🧾 新增消費項目</h2>
     <div id="noMembersGuide" class="member-guide" style="display:none;">
       <strong data-i18n="noMembersTitle">👥 請先加入成員</strong>
       <p data-i18n="noMembersGuide">加入成員後，就可以記錄消費及計算分帳。</p>
-      <a href="#memberInput" data-i18n="addMembers">＋ 加入成員</a>
+      <a href="#memberInput" onclick="openPartySettings()" data-i18n="addMembers">＋ 加入成員</a>
     </div>
     <input type="hidden" id="editIndex" value="-1">
     <fieldset id="expenseFields" aria-describedby="noMembersGuide">
@@ -321,7 +324,7 @@
     <div id="itemSplitBox">
       <div class="split-heading">
         <label data-i18n="labelItemSplit">分攤成員（預設全員）</label>
-        <a id="manageMembersShortcut" href="#partySettings" data-i18n="manageMembers">管理成員</a>
+        <a id="manageMembersShortcut" href="#partySettings" onclick="openPartySettings()" data-i18n="manageMembers">管理成員</a>
       </div>
       <div class="checkbox-group" id="splitCheckboxes"></div>
       <div class="btn-grid-2">
@@ -344,7 +347,7 @@
 
   <!-- 3. 結算明細、過數設定與 WhatsApp 匯報 -->
   <div id="settlementCard" class="card">
-    <h2 data-i18n="sec3Title">結算明細與 WhatsApp 匯報</h2>
+    <h2 data-i18n="sec3Title">📊 結算明細與 WhatsApp 匯報</h2>
     <p id="noMembersSettlement" class="member-guide" style="display:none;" data-i18n="noMembersSettlement">加入成員後可查看結算及複製報告。</p>
     
     <div class="total-banner">
@@ -458,8 +461,8 @@
   </div>
 
   <!-- 1. Party 設定 -->
-  <div id="partySettings" class="card">
-    <h2 data-i18n="sec1Title">聚會與成員設定</h2>
+  <details id="partySettings" class="card">
+    <summary class="settings-summary"><h2 data-i18n="sec1Title">👥 聚會與成員設定</h2></summary>
     <label data-i18n="labelPartyName">Party 名稱</label>
     <input type="text" id="partyName" data-i18n-ph="partyNamePlaceholder" placeholder="例如：10/18 生日派對" oninput="updatePartyName()">
 
@@ -467,7 +470,7 @@
     <input type="text" id="memberInput" data-i18n-ph="membersPlaceholder" placeholder="例如：Terry, Eddy, Anna, Sammy">
     <button data-i18n="btnUpdateMembers" onclick="updateMembers()">更新成員名單</button>
     <div class="member-tags" id="memberTags"></div>
-  </div>
+  </details>
 
   <!-- 0. 歷史聚會存檔與 JSON 同步管理 -->
   <details id="partyArchive" class="card">
@@ -546,7 +549,7 @@
         alertPartyNameEmpty: "請輸入聚會名稱。",
         alertDuplicateMembers: "成員名稱不能重複。",
 
-        sec1Title: "聚會與成員設定",
+        sec1Title: "👥 聚會與成員設定",
         labelPartyName: "Party 名稱",
         partyNamePlaceholder: "例如：10/18 生日派對",
         defaultPartyName: "未命名聚會",
@@ -639,8 +642,8 @@
         fundEmpty: "暫無公款記錄。",
         legacyFundNotice: "此聚會使用舊測試版亞公資料，不能在新版修改。請先匯出 JSON 備份，再新增聚會使用公款記帳。",
 
-        sec2TitleAdd: "新增消費項目",
-        sec2TitleEdit: "修改消費項目",
+        sec2TitleAdd: "🧾 新增消費項目",
+        sec2TitleEdit: "🧾 修改消費項目",
         labelItemName: "項目名稱",
         itemNamePlaceholder: "例如：PIZZA / 租場費",
         labelItemCost: "總金額 (HKD)",
@@ -651,7 +654,7 @@
         btnCancelEdit: "取消編輯",
         itemListTitle: "已記錄項目列表",
 
-        sec3Title: "結算明細與 WhatsApp 匯報",
+        sec3Title: "📊 結算明細與 WhatsApp 匯報",
         totalCostText: "💰 總消費 (Total)：",
         thMember: "成員",
         thShouldPay: "應付",
@@ -737,7 +740,7 @@
         alertPartyNameEmpty: "Enter a party name.",
         alertDuplicateMembers: "Member names must be unique.",
 
-        sec1Title: "Party & Members Setup",
+        sec1Title: "👥 Party & Members Setup",
         labelPartyName: "Party Name",
         partyNamePlaceholder: "e.g., 10/18 Birthday Party",
         defaultPartyName: "Untitled Party",
@@ -830,8 +833,8 @@
         fundEmpty: "No fund transactions yet.",
         legacyFundNotice: "This party uses fund data from the earlier test version and cannot be edited here. Export a JSON backup, then create a new party to use the new fund.",
 
-        sec2TitleAdd: "Add Expense Item",
-        sec2TitleEdit: "Edit Expense Item",
+        sec2TitleAdd: "🧾 Add Expense Item",
+        sec2TitleEdit: "🧾 Edit Expense Item",
         labelItemName: "Item Name",
         itemNamePlaceholder: "e.g., PIZZA / Venue Fee",
         labelItemCost: "Total Cost (HKD)",
@@ -842,7 +845,7 @@
         btnCancelEdit: "Cancel Edit",
         itemListTitle: "Recorded Items",
 
-        sec3Title: "Settlement & WhatsApp Report",
+        sec3Title: "📊 Settlement & WhatsApp Report",
         totalCostText: "💰 Total Cost:",
         thMember: "Member",
         thShouldPay: "Should Pay",
@@ -950,6 +953,11 @@
       input.setCustomValidity(input.value ? '' : i18nConfig[currentLang][input.dataset.i18nRequired]);
     }
 
+    function showFieldError(message, field) {
+      alert(message);
+      if (field) field.focus();
+    }
+
     let db = { currentId: null, parties: [] };
     let currentParty = { id: '', partyName: '', members: [], items: [], paymentInfo: '', settlementMode: 'minimal', collectorId: '' };
     let fundUiParty = null;
@@ -1023,15 +1031,15 @@
         .split(/[,，]/).map(name => name.trim()).filter(Boolean);
 
       if (!partyName) {
-        alert(t.alertPartyNameEmpty);
+        showFieldError(t.alertPartyNameEmpty, document.getElementById('newPartyName'));
         return;
       }
       if (members.length === 0) {
-        alert(t.alertMembersEmpty);
+        showFieldError(t.alertMembersEmpty, document.getElementById('newPartyMembers'));
         return;
       }
       if (new Set(members.map(name => name.toLocaleLowerCase())).size !== members.length) {
-        alert(t.alertDuplicateMembers);
+        showFieldError(t.alertDuplicateMembers, document.getElementById('newPartyMembers'));
         return;
       }
 
@@ -1283,7 +1291,16 @@
           (batch ? (!batchIds.length || new Set(batchIds).size !== batchIds.length ||
             batchIds.some(id => !memberIds.has(id)) || !Number.isSafeInteger(cents * batchIds.length)) :
             type === 'transfer' ? (!memberIds.has(fromId) || !memberIds.has(toId) || fromId === toId) : !memberIds.has(memberId))) {
-        alert(t.fundInvalid);
+        let field;
+        if (!['in', 'in-batch', 'out', 'transfer'].includes(type)) field = document.getElementById('fundEntryType');
+        else if (batch && (!batchIds.length || new Set(batchIds).size !== batchIds.length || batchIds.some(id => !memberIds.has(id)))) {
+          field = document.querySelector('#fundBatchMembers input');
+        } else if (type === 'transfer' && !memberIds.has(fromId)) field = document.getElementById('fundTransferFrom');
+        else if (type === 'transfer' && (!memberIds.has(toId) || fromId === toId)) field = document.getElementById('fundTransferTo');
+        else if (!batch && type !== 'transfer' && !memberIds.has(memberId)) field = document.getElementById('fundEntryMember');
+        else if (!note) field = document.getElementById('fundEntryNote');
+        else field = document.getElementById('fundEntryAmount');
+        showFieldError(t.fundInvalid, field);
         return;
       }
       const newEntries = batch ? batchIds.map(id => ({ type: 'in', note, cents, memberId: id }))
@@ -1305,12 +1322,14 @@
       if (fundBalance() < 0) alert(t.fundWarning);
     }
 
-    function assignFundEntry(index, memberId, rawAmount) {
+    function assignFundEntry(index, memberId, rawAmount, memberField, amountField) {
       const entry = currentParty.fundEntries[index];
       const cents = fundCents(rawAmount);
       if (!entry || entry.type === 'transfer' || currentParty.members.some(member => member.id === entry.memberId) ||
           !currentParty.members.some(member => member.id === memberId) || cents === null || cents > entry.cents) {
-        alert(i18nConfig[currentLang].fundInvalid);
+        const field = !currentParty.members.some(member => member.id === memberId) ? memberField :
+          entry && (cents === null || cents > entry.cents) ? amountField : null;
+        showFieldError(i18nConfig[currentLang].fundInvalid, field);
         return;
       }
       const entries = [...currentParty.fundEntries];
@@ -1407,7 +1426,7 @@
           amount.setAttribute('aria-label', t.fundAssignAmount);
           const assign = document.createElement('button');
           assign.textContent = t.fundAssignMember;
-          assign.onclick = () => assignFundEntry(index, select.value, amount.value.trim());
+          assign.onclick = () => assignFundEntry(index, select.value, amount.value.trim(), select, amount);
           select.disabled = amount.disabled = assign.disabled = currentParty.members.length === 0;
           assignment.append(select, amount, assign);
           row.appendChild(assignment);
@@ -1574,7 +1593,7 @@
       const t = i18nConfig[currentLang];
 
       if (!raw) {
-        alert(t.alertEmptyImport);
+        showFieldError(t.alertEmptyImport, document.getElementById('importTextarea'));
         return;
       }
 
@@ -1583,7 +1602,7 @@
         imported = JSON.parse(raw);
       } catch (error) {
         console.error(error);
-        alert(t.alertFormatError);
+        showFieldError(t.alertFormatError, document.getElementById('importTextarea'));
         return;
       }
 
@@ -1593,7 +1612,7 @@
       if (imported && Array.isArray(imported.parties)) {
         if (!imported.parties.length || !imported.parties.every(p =>
           p && p.id && Array.isArray(p.members) && validFundParty(p))) {
-          alert(t.alertFormatError);
+          showFieldError(t.alertFormatError, document.getElementById('importTextarea'));
           return;
         }
         if (!confirm(t.confirmDbRestore)) return;
@@ -1617,7 +1636,7 @@
           successMessage = t.alertImportNewSuccess;
         }
       } else {
-        alert(t.alertFormatError);
+        showFieldError(t.alertFormatError, document.getElementById('importTextarea'));
         return;
       }
       const previousDb = db;
@@ -1658,11 +1677,11 @@
       const selectNewMembers = !editing && selectedSplitIds.size === oldSplitIds.size;
       
       if (newNames.length === 0) {
-        alert(t.alertMembersEmpty);
+        showFieldError(t.alertMembersEmpty, document.getElementById('memberInput'));
         return;
       }
       if (currentParty.fundEnabled && new Set(newNames).size !== newNames.length) {
-        alert(t.fundDuplicateMembers);
+        showFieldError(t.fundDuplicateMembers, document.getElementById('memberInput'));
         return;
       }
 
@@ -1694,7 +1713,7 @@
 
       const validIds = newMembers.map(m => m.id);
       if (hasDraft && payer && payer !== '__fund__' && !validIds.includes(payer)) {
-        alert(t.draftPayerRemoved);
+        showFieldError(t.draftPayerRemoved, document.getElementById('memberInput'));
         return;
       }
       if (currentParty.fundEnabled) {
@@ -1705,7 +1724,7 @@
             (entry.memberId && !valid.has(entry.memberId)) ||
             (entry.type === 'transfer' && (!valid.has(entry.fromId) || !valid.has(entry.toId))));
         if (referenced) {
-          alert(t.fundRemoveMemberBlocked);
+          showFieldError(t.fundRemoveMemberBlocked, document.getElementById('memberInput'));
           return;
         }
       }
@@ -1829,7 +1848,10 @@
 
       if (!name || !Number.isFinite(cost) || cost <= 0 || (currentParty.members.length > 0 && checkedIds.length === 0) ||
           (currentParty.fundEnabled && fundCents(rawCost) === null)) {
-        alert(t.alertFillItemError);
+        const field = !name ? document.getElementById('itemName') :
+          (!Number.isFinite(cost) || cost <= 0 || (currentParty.fundEnabled && fundCents(rawCost) === null)) ?
+            document.getElementById('itemCost') : document.querySelector('#splitCheckboxes input');
+        showFieldError(t.alertFillItemError, field);
         return;
       }
 
@@ -2165,8 +2187,14 @@
       }
     }
 
+    function openPartySettings() {
+      document.getElementById('partySettings').open = true;
+    }
+
     function openFundIssues() {
-      if (document.getElementById('globalIncompleteLink').getAttribute('href') === '#fundCard') {
+      const target = document.getElementById('globalIncompleteLink').getAttribute('href');
+      if (target === '#partySettings') openPartySettings();
+      if (target === '#fundCard') {
         fundHistoryExpanded = true;
         renderFund();
       }

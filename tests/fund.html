@@ -99,6 +99,33 @@
               app.applyLanguage();
             }
           });
+          test('party settings are collapsed by default and shortcuts open them', () => {
+            const settings = doc.getElementById('partySettings');
+            const manage = doc.getElementById('manageMembersShortcut');
+            const guide = doc.querySelector('#noMembersGuide a');
+            const warning = doc.getElementById('globalIncompleteLink');
+            const warningTarget = warning.getAttribute('href');
+            try {
+              check(!settings.open, 'party settings are not collapsed by default');
+              settings.querySelector('summary').click();
+              check(settings.open, 'settings cannot be opened manually');
+              settings.querySelector('summary').click();
+              check(!settings.open, 'settings cannot be collapsed manually');
+              for (const link of [manage, guide]) {
+                link.addEventListener('click', event => event.preventDefault(), { once: true });
+                link.click();
+                check(settings.open, 'member shortcut did not open settings');
+                settings.open = false;
+              }
+              warning.setAttribute('href', '#partySettings');
+              warning.addEventListener('click', event => event.preventDefault(), { once: true });
+              warning.click();
+              check(settings.open, 'incomplete-data shortcut did not open settings');
+            } finally {
+              settings.open = false;
+              warning.setAttribute('href', warningTarget);
+            }
+          });
           test('member updates preserve an unfinished expense and participant choices', () => {
             const previousParty = app.eval('currentParty');
             const alert = app.alert;
@@ -254,6 +281,85 @@
               app.renderAll();
               delete app.restoreDb;
               delete app.restoreParty;
+            }
+          });
+          test('validation errors focus the relevant field', () => {
+            const previousParty = app.eval('currentParty');
+            const focus = app.HTMLElement.prototype.focus;
+            let focused;
+            try {
+              app.focusParty = {
+                id: 'focus', partyName: 'Focus',
+                members: ['A', 'B'].map(id => ({ id, name: id })),
+                items: [], settlementMode: 'minimal', collectorId: '',
+                fundEnabled: true, fundEntries: [{ type: 'in', note: 'Old', cents: 1000 }]
+              };
+              app.eval('currentParty = window.focusParty');
+              app.resetForm();
+              app.renderAll();
+              app.HTMLElement.prototype.focus = function () { focused = this; };
+
+              app.saveItem();
+              check(focused === doc.getElementById('itemName'), 'missing expense name was not focused');
+              doc.getElementById('itemName').value = 'Food';
+              app.saveItem();
+              check(focused === doc.getElementById('itemCost'), 'invalid expense amount was not focused');
+              doc.getElementById('itemCost').value = '20';
+              doc.querySelectorAll('#splitCheckboxes input').forEach(input => { input.checked = false; });
+              app.saveItem();
+              check(focused === doc.querySelector('#splitCheckboxes input'), 'missing expense participants were not focused');
+
+              doc.getElementById('fundEntryType').value = 'in';
+              app.updateFundEntryForm();
+              doc.getElementById('fundEntryMember').value = '';
+              app.addFundEntry();
+              check(focused === doc.getElementById('fundEntryMember'), 'missing fund member was not focused');
+              doc.getElementById('fundEntryMember').value = 'A';
+              doc.getElementById('fundEntryNote').value = '';
+              app.addFundEntry();
+              check(focused === doc.getElementById('fundEntryNote'), 'missing fund description was not focused');
+              doc.getElementById('fundEntryNote').value = 'Deposit';
+              doc.getElementById('fundEntryAmount').value = '';
+              app.addFundEntry();
+              check(focused === doc.getElementById('fundEntryAmount'), 'invalid fund amount was not focused');
+              doc.getElementById('fundEntryType').value = 'transfer';
+              app.updateFundEntryForm();
+              doc.getElementById('fundTransferFrom').value = 'A';
+              doc.getElementById('fundTransferTo').value = 'A';
+              app.addFundEntry();
+              check(focused === doc.getElementById('fundTransferTo'), 'identical transfer recipient was not focused');
+              doc.getElementById('fundEntryType').value = 'in-batch';
+              app.updateFundEntryForm();
+              app.addFundEntry();
+              check(focused === doc.querySelector('#fundBatchMembers input'), 'missing batch participants were not focused');
+
+              const assignment = doc.querySelector('.fund-entry-assign');
+              assignment.querySelector('select').value = 'A';
+              assignment.querySelector('input').value = '0';
+              assignment.querySelector('button').click();
+              check(focused === assignment.querySelector('input'), 'invalid assignment amount was not focused');
+              doc.getElementById('memberInput').value = '';
+              app.updateMembers();
+              check(focused === doc.getElementById('memberInput'), 'invalid member list was not focused');
+              doc.getElementById('importTextarea').value = '';
+              app.importPartyJson();
+              check(focused === doc.getElementById('importTextarea'), 'empty import was not focused');
+              doc.getElementById('newPartyName').value = ' ';
+              doc.getElementById('newPartyMembers').value = 'A';
+              app.createNewPartyFromForm({ preventDefault() {} });
+              check(focused === doc.getElementById('newPartyName'), 'blank party name was not focused');
+              doc.getElementById('newPartyName').value = 'Trip';
+              doc.getElementById('newPartyMembers').value = 'A, a';
+              app.createNewPartyFromForm({ preventDefault() {} });
+              check(focused === doc.getElementById('newPartyMembers'), 'duplicate party members were not focused');
+            } finally {
+              app.HTMLElement.prototype.focus = focus;
+              app.resetForm();
+              app.restoreParty = previousParty;
+              app.eval('currentParty = window.restoreParty');
+              app.renderAll();
+              delete app.restoreParty;
+              delete app.focusParty;
             }
           });
           test('party form submits only valid input and localizes errors', () => {
