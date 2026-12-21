@@ -220,7 +220,7 @@
       body { max-width: 1200px; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); column-gap: 16px; grid-template-areas: "header header" "party party" "alerts alerts" "quick quick" "legacy legacy" "expense settlement" "fund settlement" "settings settlement" "archive settlement" "footer footer"; }
     }
     @media (max-width: 600px) {
-      #summaryContainer tr > :nth-child(3), #summaryContainer.fund-summary tr > :nth-child(4), #summaryContainer tr > :last-child:not(:first-child) { display: none; }
+      #summaryContainer.fund-summary tr > :nth-child(4), #summaryContainer tr > :last-child:not(:first-child) { display: none; }
       #summaryTable tr { cursor: pointer; }
       #summaryTable td:first-child strong { display: none; }
       #summaryContainer table { table-layout: fixed; }
@@ -2207,11 +2207,13 @@
         button.textContent = member.name;
         button.setAttribute('aria-label', `${t.btnBreakdown}: ${member.name}`);
         button.onclick = () => showMemberBreakdown(member.id);
-        const meta = document.createElement('small');
-        meta.className = 'member-mobile-meta';
-        meta.textContent = `${t.thPaid}: ${row.cells[2].textContent.trim()}`;
-        if (currentParty.fundEnabled) meta.textContent += ` · ${t.thFundShare}: ${row.cells[3].textContent.trim()}`;
-        cell.append(button, meta);
+        cell.append(button);
+        if (currentParty.fundEnabled) {
+          const meta = document.createElement('small');
+          meta.className = 'member-mobile-meta';
+          meta.textContent = `${t.thFundShare}: ${row.cells[3].textContent.trim()}`;
+          cell.append(meta);
+        }
         row.addEventListener('click', event => {
           if (window.matchMedia('(max-width: 600px)').matches && !event.target.closest('button')) showMemberBreakdown(member.id);
         });
