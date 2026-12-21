@@ -55,6 +55,27 @@
           check(!app.validFundParty({ ...party, fundEnabled: false }), 'fund data without fund accepted');
           check(app.validFundParty({ items: [] }), 'legacy ordinary party rejected');
         });
+        await testAsync('service worker precache bypasses stale HTTP cache', async () => {
+          const response = await fetch('../sw.js', { cache: 'no-store' });
+          check(response.ok, 'service worker could not be loaded');
+          const handlers = {};
+          const scope = new URL('../', location.href).href;
+          const worker = {
+            registration: { scope },
+            addEventListener: (type, handler) => { handlers[type] = handler; }
+          };
+          let requests;
+          const cacheStorage = {
+            open: async () => ({ addAll: async items => { requests = items; } })
+          };
+          new Function('self', 'caches', await response.text())(worker, cacheStorage);
+          let installation;
+          handlers.install({ waitUntil: promise => { installation = promise; } });
+          await installation;
+          check(requests.some(request => request.url === scope), 'application root not cached');
+          check(requests.some(request => request.url === new URL('index.html', scope).href), 'application page not cached');
+          check(requests.every(request => request.cache === 'reload'), 'precache may reuse stale HTTP cache');
+        });
         const originalDb = app.eval('db');
         const originalParty = app.eval('currentParty');
         const originalLanguage = app.eval('currentLang');
