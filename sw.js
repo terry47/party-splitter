@@ -1,5 +1,5 @@
 // Bump this name whenever the cached application assets change.
-const CACHE_NAME = 'party-splitter-static-v4';
+const CACHE_NAME = 'party-splitter-static-v5';
 const CACHE_PREFIX = 'party-splitter-static-';
 const ASSETS = ['./', './index.html', './manifest.json', './icon-192.png', './icon-512.png'];
 const ASSET_URLS = ASSETS.map(path => new URL(path, self.registration.scope).href);

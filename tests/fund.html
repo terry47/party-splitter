@@ -97,6 +97,32 @@
           app.alert = () => {};
           app.renderAll();
           const doc = app.document;
+          test('mobile settlement keeps paid amounts in a separate column', () => {
+            const originalHidden = frame.hidden;
+            const originalWidth = frame.style.width;
+            const originalFundEnabled = app.testParty.fundEnabled;
+            try {
+              frame.hidden = false;
+              frame.style.width = '320px';
+              for (const fundEnabled of [false, true]) {
+                app.testParty.fundEnabled = fundEnabled;
+                app.renderAll();
+                const row = doc.querySelector('#summaryTable tr');
+                const header = doc.querySelector('#summaryContainer thead tr');
+                check(app.getComputedStyle(header.cells[2]).display !== 'none', 'paid header hidden');
+                check(app.getComputedStyle(row.cells[2]).display !== 'none', 'paid amount hidden');
+                check(app.getComputedStyle(row.lastElementChild).display === 'none', 'mobile action column visible');
+                check(!row.cells[0].textContent.includes(`${app.eval('i18nConfig[currentLang].thPaid')}:`), 'paid amount duplicated under member');
+                const container = doc.getElementById('summaryContainer');
+                check(container.scrollWidth <= container.clientWidth, 'mobile summary overflows horizontally');
+              }
+            } finally {
+              app.testParty.fundEnabled = originalFundEnabled;
+              app.renderAll();
+              frame.hidden = originalHidden;
+              frame.style.width = originalWidth;
+            }
+          });
           test('text entry controls stay at least 16px and respect larger text settings', () => {
             const controls = doc.querySelectorAll('input[type="text"], input[type="number"], select, textarea');
             const previousSize = doc.documentElement.style.fontSize;
