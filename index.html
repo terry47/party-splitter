@@ -3,6 +3,9 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="theme-color" content="#2f6f62">
+  <link rel="manifest" href="./manifest.json">
+  <link rel="apple-touch-icon" href="./icon-192.png">
   <title>Party 夾錢計算器 | Party Splitter</title>
   <style>
     :root {
@@ -268,6 +271,10 @@
   <div id="globalAlerts" aria-live="polite">
     <p id="globalFundWarning" class="global-alert" style="display:none;"><span data-i18n="fundWarning"></span> <a href="#fundCard" data-i18n="goResolve">去處理 →</a></p>
     <p id="globalFundIncomplete" class="global-alert" style="display:none;"><span data-i18n="fundUnassignedNotice"></span> <a id="globalIncompleteLink" href="#fundCard" onclick="openFundIssues()" data-i18n="goResolve">去處理 →</a></p>
+    <div id="pwaUpdateNotice" class="card" hidden>
+      <p data-i18n="pwaUpdateAvailable">有新版本可用。更新前請先儲存未完成的資料。</p>
+      <button type="button" class="btn-secondary" id="pwaUpdateButton" data-i18n="pwaUpdateButton">更新版本</button>
+    </div>
   </div>
   <div id="quickSummary">
     <span><span data-i18n="totalCostText">💰 總消費 (Total)：</span> <strong id="quickTotal"></strong></span>
@@ -499,6 +506,12 @@
       <button data-i18n="btnConfirmImport" onclick="importPartyJson()" style="padding: 8px; margin-top: 6px;">✨ 確認匯入</button>
     </div>
     <button data-i18n="btnDelParty" onclick="deleteCurrentParty()" class="btn-danger" style="margin-top:12px;">🗑️ 刪除聚會</button>
+    <button type="button" id="pwaInstallButton" class="btn-secondary" style="margin-top:12px;" aria-controls="pwaHelp" aria-expanded="false" data-i18n="pwaInstall">📱 安裝／離線說明</button>
+    <div id="pwaHelp" class="json-panel" role="status">
+      <p data-i18n="pwaHelpInstall">iPhone：在 Safari 按「分享」→「加入主畫面」。Android：使用瀏覽器選單的安裝或加入主畫面選項。WhatsApp 等內置瀏覽器可能不支援，請改用外部瀏覽器。</p>
+      <p data-i18n="pwaHelpOffline">首次在線開啟並完成快取後可離線使用。資料只儲存在本機，不會自動同步；請定期匯出備份。iPhone 主畫面 App 的資料可能與 Safari 分開。</p>
+      <p id="pwaOfflineError" data-i18n="pwaOfflineError" hidden>離線功能未能啟用；請檢查瀏覽器設定或網絡後重新開啟。</p>
+    </div>
   </details>
 
   <footer>v3.5.0</footer>
@@ -536,6 +549,14 @@
         labelImport: "請貼上朋友傳來的 JSON 字串：",
         importPlaceholder: "在此貼上 JSON...",
         btnConfirmImport: "✨ 確認匯入",
+        pwaInstall: "📱 安裝／離線說明",
+        pwaHelpInstall: "iPhone：在 Safari 按「分享」→「加入主畫面」。Android：使用瀏覽器選單的安裝或加入主畫面選項。WhatsApp 等內置瀏覽器可能不支援，請改用外部瀏覽器。",
+        pwaHelpOffline: "首次在線開啟並完成快取後可離線使用。資料只儲存在本機，不會自動同步；請定期匯出備份。iPhone 主畫面 App 的資料可能與 Safari 分開。",
+        pwaOfflineError: "離線功能未能啟用；請檢查瀏覽器設定或網絡後重新開啟。",
+        pwaInstallError: "未能開啟安裝選項，請參考以下指引。",
+        pwaUpdateAvailable: "有新版本可用。更新前請先儲存未完成的資料。",
+        pwaUpdateButton: "更新版本",
+        pwaUpdateConfirm: "更新會重新載入頁面，未儲存的輸入可能會遺失。確定要更新嗎？",
 
         partySetupTitle: "建立新聚會",
         toggleLanguage: "切換語言",
@@ -727,6 +748,14 @@
         labelImport: "Paste JSON string from friend:",
         importPlaceholder: "Paste JSON here...",
         btnConfirmImport: "✨ Confirm Import",
+        pwaInstall: "📱 Install / offline help",
+        pwaHelpInstall: "iPhone: in Safari, tap Share → Add to Home Screen. Android: use the browser menu to install or add to the home screen. In-app browsers such as WhatsApp may not support installation; open in an external browser.",
+        pwaHelpOffline: "After the first online visit and completed caching, the app can work offline. Data stays on this device and does not sync automatically; export backups regularly. On iPhone, home-screen app data may be separate from Safari.",
+        pwaOfflineError: "Offline support could not be enabled. Check your browser settings or connection and reopen the app.",
+        pwaInstallError: "Could not open the installation prompt. Please follow the instructions below.",
+        pwaUpdateAvailable: "An update is available. Save any unfinished work before updating.",
+        pwaUpdateButton: "Update",
+        pwaUpdateConfirm: "Updating reloads the page and may discard unsaved input. Update now?",
 
         partySetupTitle: "Create a new party",
         toggleLanguage: "Switch language",
@@ -2434,6 +2463,80 @@
 
       navigator.clipboard.writeText(text).then(() => alert(t.alertWhatsAppCopySuccess));
     }
+  </script>
+  <script>
+    (() => {
+      const installButton = document.getElementById('pwaInstallButton');
+      const help = document.getElementById('pwaHelp');
+      const updateNotice = document.getElementById('pwaUpdateNotice');
+      let installPrompt = null;
+      let registration = null;
+      let updating = false;
+
+      function updateInstallVisibility() {
+        installButton.hidden = window.matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+      }
+      updateInstallVisibility();
+      const displayMode = window.matchMedia('(display-mode: standalone)');
+      if (displayMode.addEventListener) displayMode.addEventListener('change', updateInstallVisibility);
+      window.addEventListener('appinstalled', () => {
+        installPrompt = null;
+        updateInstallVisibility();
+      });
+      window.addEventListener('beforeinstallprompt', event => {
+        event.preventDefault();
+        installPrompt = event;
+      });
+      installButton.addEventListener('click', async () => {
+        help.style.display = 'block';
+        installButton.setAttribute('aria-expanded', 'true');
+        if (!installPrompt) return;
+        const prompt = installPrompt;
+        installPrompt = null;
+        try {
+          await prompt.prompt();
+        } catch (error) {
+          console.error('Installation prompt failed:', error);
+          alert(i18nConfig[currentLang].pwaInstallError);
+        }
+      });
+
+      if (!('serviceWorker' in navigator)) {
+        document.getElementById('pwaOfflineError').hidden = false;
+        return;
+      }
+      navigator.serviceWorker.addEventListener('controllerchange', () => {
+        if (updating) window.location.reload();
+      });
+      document.getElementById('pwaUpdateButton').addEventListener('click', () => {
+        if (!registration || !registration.waiting) {
+          updateNotice.hidden = true;
+          return;
+        }
+        if (!confirm(i18nConfig[currentLang].pwaUpdateConfirm)) return;
+        updating = true;
+        registration.waiting.postMessage('SKIP_WAITING');
+      });
+      navigator.serviceWorker.register('./sw.js').then(workerRegistration => {
+        registration = workerRegistration;
+        if (registration.waiting && navigator.serviceWorker.controller) updateNotice.hidden = false;
+        function watchInstallation(worker) {
+          if (!worker) return;
+          worker.addEventListener('statechange', () => {
+            if (worker.state === 'installed' && navigator.serviceWorker.controller) updateNotice.hidden = false;
+            if (worker.state === 'redundant') {
+              console.error('Service worker installation failed.');
+              if (!registration.active) document.getElementById('pwaOfflineError').hidden = false;
+            }
+          });
+        }
+        watchInstallation(registration.installing);
+        registration.addEventListener('updatefound', () => watchInstallation(registration.installing));
+      }).catch(error => {
+        console.error('Service worker registration failed:', error);
+        document.getElementById('pwaOfflineError').hidden = false;
+      });
+    })();
   </script>
 </body>
 </html>

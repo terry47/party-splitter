@@ -71,6 +71,29 @@
           app.alert = () => {};
           app.renderAll();
           const doc = app.document;
+          test('install help is optional, localized, and does not change party data', () => {
+            const before = JSON.stringify(app.testParty);
+            const button = doc.getElementById('pwaInstallButton');
+            button.click();
+            check(doc.getElementById('pwaHelp').style.display === 'block', 'install help did not open');
+            check(button.getAttribute('aria-expanded') === 'true', 'install help state not announced');
+            check(JSON.stringify(app.testParty) === before, 'install help changed party data');
+            app.eval("currentLang = 'en'");
+            app.applyLanguage();
+            check(button.textContent.includes('Install') &&
+              doc.getElementById('pwaHelp').textContent.includes('does not sync'), 'English install guidance missing');
+            app.eval("currentLang = 'zh'");
+            app.applyLanguage();
+          });
+          test('install prompt waits for the user to request it', () => {
+            let prompted = false;
+            const event = new app.Event('beforeinstallprompt', { cancelable: true });
+            event.prompt = () => { prompted = true; return Promise.resolve(); };
+            app.dispatchEvent(event);
+            check(event.defaultPrevented && !prompted, 'install prompt appeared without a request');
+            doc.getElementById('pwaInstallButton').click();
+            check(prompted, 'install request did not open the prompt');
+          });
           test('required-field errors follow the selected language', () => {
             const name = doc.getElementById('newPartyName');
             const members = doc.getElementById('newPartyMembers');
