@@ -507,8 +507,12 @@
     </div>
     <button data-i18n="btnDelParty" onclick="deleteCurrentParty()" class="btn-danger" style="margin-top:12px;">🗑️ 刪除聚會</button>
     <button type="button" id="pwaInstallButton" class="btn-secondary" style="margin-top:12px;" aria-controls="pwaHelp" aria-expanded="false" data-i18n="pwaInstall">📱 安裝／離線說明</button>
-    <div id="pwaHelp" class="json-panel" role="status">
+    <div id="pwaHelp" class="json-panel">
       <p data-i18n="pwaHelpInstall">iPhone：在 Safari 按「分享」→「加入主畫面」。Android：使用瀏覽器選單的安裝或加入主畫面選項。WhatsApp 等內置瀏覽器可能不支援，請改用外部瀏覽器。</p>
+      <label for="pwaSiteUrl" style="margin-top:10px;" data-i18n="pwaSiteUrl">網站網址</label>
+      <input type="text" id="pwaSiteUrl" readonly>
+      <button type="button" id="pwaCopyUrl" class="btn-secondary" data-i18n="pwaCopyUrl">📋 複製網站網址</button>
+      <p id="pwaCopyStatus" role="status"></p>
       <p data-i18n="pwaHelpOffline">首次在線開啟並完成快取後可離線使用。資料只儲存在本機，不會自動同步；請定期匯出備份。iPhone 主畫面 App 的資料可能與 Safari 分開。</p>
       <p id="pwaOfflineError" data-i18n="pwaOfflineError" hidden>離線功能未能啟用；請檢查瀏覽器設定或網絡後重新開啟。</p>
     </div>
@@ -551,6 +555,10 @@
         btnConfirmImport: "✨ 確認匯入",
         pwaInstall: "📱 安裝／離線說明",
         pwaHelpInstall: "iPhone：在 Safari 按「分享」→「加入主畫面」。Android：使用瀏覽器選單的安裝或加入主畫面選項。WhatsApp 等內置瀏覽器可能不支援，請改用外部瀏覽器。",
+        pwaSiteUrl: "網站網址",
+        pwaCopyUrl: "📋 複製網站網址",
+        pwaCopySuccess: "已複製網址，請貼到瀏覽器開啟。",
+        pwaCopyFailure: "未能自動複製，請手動選取上方網址並複製。",
         pwaHelpOffline: "首次在線開啟並完成快取後可離線使用。資料只儲存在本機，不會自動同步；請定期匯出備份。iPhone 主畫面 App 的資料可能與 Safari 分開。",
         pwaOfflineError: "離線功能未能啟用；請檢查瀏覽器設定或網絡後重新開啟。",
         pwaInstallError: "未能開啟安裝選項，請參考以下指引。",
@@ -750,6 +758,10 @@
         btnConfirmImport: "✨ Confirm Import",
         pwaInstall: "📱 Install / offline help",
         pwaHelpInstall: "iPhone: in Safari, tap Share → Add to Home Screen. Android: use the browser menu to install or add to the home screen. In-app browsers such as WhatsApp may not support installation; open in an external browser.",
+        pwaSiteUrl: "Website address",
+        pwaCopyUrl: "📋 Copy website address",
+        pwaCopySuccess: "Address copied. Paste it into your browser.",
+        pwaCopyFailure: "Could not copy automatically. Select and copy the address above.",
         pwaHelpOffline: "After the first online visit and completed caching, the app can work offline. Data stays on this device and does not sync automatically; export backups regularly. On iPhone, home-screen app data may be separate from Safari.",
         pwaOfflineError: "Offline support could not be enabled. Check your browser settings or connection and reopen the app.",
         pwaInstallError: "Could not open the installation prompt. Please follow the instructions below.",
@@ -2469,9 +2481,34 @@
       const installButton = document.getElementById('pwaInstallButton');
       const help = document.getElementById('pwaHelp');
       const updateNotice = document.getElementById('pwaUpdateNotice');
+      const siteUrl = document.getElementById('pwaSiteUrl');
+      const copyStatus = document.getElementById('pwaCopyStatus');
       let installPrompt = null;
       let registration = null;
       let updating = false;
+
+      siteUrl.value = new URL('./', window.location.href).href;
+      function showCopyStatus(key) {
+        copyStatus.dataset.i18n = key;
+        copyStatus.textContent = i18nConfig[currentLang][key];
+      }
+      document.getElementById('pwaCopyUrl').addEventListener('click', async () => {
+        if (!navigator.clipboard || !navigator.clipboard.writeText) {
+          showCopyStatus('pwaCopyFailure');
+          siteUrl.focus();
+          siteUrl.select();
+          return;
+        }
+        try {
+          await navigator.clipboard.writeText(siteUrl.value);
+          showCopyStatus('pwaCopySuccess');
+        } catch (error) {
+          console.error('Copying website address failed:', error);
+          showCopyStatus('pwaCopyFailure');
+          siteUrl.focus();
+          siteUrl.select();
+        }
+      });
 
       function updateInstallVisibility() {
         installButton.hidden = window.matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;

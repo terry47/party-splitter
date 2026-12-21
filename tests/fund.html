@@ -7,12 +7,17 @@
   <iframe id="app" hidden></iframe>
   <script>
     const frame = document.getElementById('app');
-    frame.addEventListener('load', () => {
+    frame.addEventListener('load', async () => {
       const app = frame.contentWindow;
       const result = document.getElementById('result');
       let passed = 0;
       function test(name, fn) {
         fn();
+        passed++;
+        result.textContent += `\nPASS ${name}`;
+      }
+      async function testAsync(name, fn) {
+        await fn();
         passed++;
         result.textContent += `\nPASS ${name}`;
       }
@@ -93,6 +98,46 @@
             check(event.defaultPrevented && !prompted, 'install prompt appeared without a request');
             doc.getElementById('pwaInstallButton').click();
             check(prompted, 'install request did not open the prompt');
+          });
+          await testAsync('copy website address uses the application directory and localizes feedback', async () => {
+            const descriptor = Object.getOwnPropertyDescriptor(app.navigator, 'clipboard');
+            let copied = '';
+            try {
+              Object.defineProperty(app.navigator, 'clipboard', {
+                configurable: true, value: { writeText: value => { copied = value; return Promise.resolve(); } }
+              });
+              doc.getElementById('pwaCopyUrl').click();
+              await new Promise(resolve => setTimeout(resolve, 0));
+              check(copied === new URL('./', app.location.href).href, 'copied address includes page query or wrong path');
+              check(doc.getElementById('pwaCopyStatus').textContent === app.eval('i18nConfig.zh.pwaCopySuccess'), 'success feedback missing');
+              app.eval("currentLang = 'en'");
+              app.applyLanguage();
+              check(doc.getElementById('pwaCopyStatus').textContent === app.eval('i18nConfig.en.pwaCopySuccess'), 'copy feedback not localized');
+            } finally {
+              if (descriptor) Object.defineProperty(app.navigator, 'clipboard', descriptor);
+              else delete app.navigator.clipboard;
+              app.eval("currentLang = 'zh'");
+              app.applyLanguage();
+            }
+          });
+          await testAsync('copy failure leaves the address available to select manually', async () => {
+            const descriptor = Object.getOwnPropertyDescriptor(app.navigator, 'clipboard');
+            try {
+              Object.defineProperty(app.navigator, 'clipboard', {
+                configurable: true, value: { writeText: () => Promise.reject(new Error('test clipboard denial')) }
+              });
+              doc.getElementById('pwaCopyUrl').click();
+              await new Promise(resolve => setTimeout(resolve, 0));
+              check(doc.getElementById('pwaCopyStatus').textContent === app.eval('i18nConfig.zh.pwaCopyFailure'), 'copy failure not reported');
+              const input = doc.getElementById('pwaSiteUrl');
+              check(input.readOnly && input.value === new URL('./', app.location.href).href, 'manual address unavailable');
+              Object.defineProperty(app.navigator, 'clipboard', { configurable: true, value: undefined });
+              doc.getElementById('pwaCopyUrl').click();
+              check(doc.getElementById('pwaCopyStatus').textContent === app.eval('i18nConfig.zh.pwaCopyFailure'), 'missing clipboard not reported');
+            } finally {
+              if (descriptor) Object.defineProperty(app.navigator, 'clipboard', descriptor);
+              else delete app.navigator.clipboard;
+            }
           });
           test('required-field errors follow the selected language', () => {
             const name = doc.getElementById('newPartyName');
