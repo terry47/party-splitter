@@ -1,0 +1,952 @@
+<!DOCTYPE html>
+<html lang="en">
+<head><meta charset="UTF-8"><title>Shared fund tests</title></head>
+<body>
+  <h1>Shared fund tests</h1>
+  <pre id="result">Running…</pre>
+  <iframe id="app" hidden></iframe>
+  <script>
+    const frame = document.getElementById('app');
+    frame.addEventListener('load', async () => {
+      const app = frame.contentWindow;
+      const result = document.getElementById('result');
+      let passed = 0;
+      function test(name, fn) {
+        fn();
+        passed++;
+        result.textContent += `\nPASS ${name}`;
+      }
+      async function testAsync(name, fn) {
+        await fn();
+        passed++;
+        result.textContent += `\nPASS ${name}`;
+      }
+      function check(value, message) {
+        if (!value) throw new Error(message);
+      }
+      try {
+        result.textContent = '';
+        const party = {
+          fundEnabled: true,
+          fundEntries: [{ type: 'in', note: 'Members', cents: 80000 }],
+          items: [{ name: 'Food', cost: 500, paidFromFund: true, payerId: '', splitWith: [] }]
+        };
+        test('income minus fund expenses', () => {
+          check(app.fundBalance(party) === 30000, 'expected balance $300');
+        });
+        test('fund payouts reduce balance; member expenses do not', () => {
+          party.fundEntries.push({ type: 'out', note: 'Refund to A', cents: 10000 });
+          party.items.push({ name: 'Member expense', cost: 200, payerId: 'A', splitWith: ['A', 'B'] });
+          check(app.fundBalance(party) === 20000, 'incorrect payout or member expense balance');
+        });
+        test('negative balance is preserved', () => {
+          party.fundEntries.push({ type: 'out', note: 'Withdrawal', cents: 20100 });
+          check(app.fundBalance(party) === -100, 'expected shortfall $1');
+        });
+        test('cent precision and invalid fund amounts', () => {
+          check(app.fundCents('0.01') === 1 && app.fundCents('1.23') === 123, 'incorrect cents');
+          check(app.fundCents('0') === null && app.fundCents('1.234') === null, 'invalid amount accepted');
+          check(app.fundMoney(-1) === '-$0.01', 'incorrect shortfall format');
+        });
+        test('valid and invalid backups', () => {
+          check(app.validFundParty(party), 'valid fund backup rejected');
+          check(!app.validFundParty({ ...party, fundEntries: [{ type: 'in', note: 'A', cents: -100 }] }), 'invalid income accepted');
+          check(!app.validFundParty({ ...party, fundEntries: [{ type: 'transfer', note: 'direct', cents: 100, fromId: 'A', toId: 'A' }] }), 'invalid transfer accepted');
+          check(!app.validFundParty({ ...party, fundEnabled: false }), 'fund data without fund accepted');
+          check(app.validFundParty({ items: [] }), 'legacy ordinary party rejected');
+        });
+        const originalDb = app.eval('db');
+        const originalParty = app.eval('currentParty');
+        const originalLanguage = app.eval('currentLang');
+        const originalSave = app.saveDB;
+        const originalAlert = app.alert;
+        const originalConfirm = app.confirm;
+        try {
+          app.testParty = {
+            id: 'test', partyName: 'Test',
+            members: ['A', 'B'].map(id => ({ id, name: id })),
+            fundEnabled: true, fundEntries: [
+              { type: 'in', note: 'A deposit', cents: 20000, memberId: 'A' },
+              { type: 'in', note: 'B deposit', cents: 20000, memberId: 'B' }
+            ],
+            items: [], settlementMode: 'minimal'
+          };
+          app.eval("currentParty = window.testParty; currentLang = 'zh'");
+          app.saveDB = () => {};
+          app.alert = () => {};
+          app.renderAll();
+          const doc = app.document;
+          test('install help is optional, localized, and does not change party data', () => {
+            const before = JSON.stringify(app.testParty);
+            const button = doc.getElementById('pwaInstallButton');
+            button.click();
+            check(doc.getElementById('pwaHelp').style.display === 'block', 'install help did not open');
+            check(button.getAttribute('aria-expanded') === 'true', 'install help state not announced');
+            check(JSON.stringify(app.testParty) === before, 'install help changed party data');
+            app.eval("currentLang = 'en'");
+            app.applyLanguage();
+            check(button.textContent.includes('Install') &&
+              doc.getElementById('pwaHelp').textContent.includes('does not sync'), 'English install guidance missing');
+            app.eval("currentLang = 'zh'");
+            app.applyLanguage();
+          });
+          test('install prompt waits for the user to request it', () => {
+            let prompted = false;
+            const event = new app.Event('beforeinstallprompt', { cancelable: true });
+            event.prompt = () => { prompted = true; return Promise.resolve(); };
+            app.dispatchEvent(event);
+            check(event.defaultPrevented && !prompted, 'install prompt appeared without a request');
+            doc.getElementById('pwaInstallButton').click();
+            check(prompted, 'install request did not open the prompt');
+          });
+          await testAsync('copy website address uses the application directory and localizes feedback', async () => {
+            const descriptor = Object.getOwnPropertyDescriptor(app.navigator, 'clipboard');
+            let copied = '';
+            try {
+              Object.defineProperty(app.navigator, 'clipboard', {
+                configurable: true, value: { writeText: value => { copied = value; return Promise.resolve(); } }
+              });
+              doc.getElementById('pwaCopyUrl').click();
+              await new Promise(resolve => setTimeout(resolve, 0));
+              check(copied === new URL('./', app.location.href).href, 'copied address includes page query or wrong path');
+              check(doc.getElementById('pwaCopyStatus').textContent === app.eval('i18nConfig.zh.pwaCopySuccess'), 'success feedback missing');
+              app.eval("currentLang = 'en'");
+              app.applyLanguage();
+              check(doc.getElementById('pwaCopyStatus').textContent === app.eval('i18nConfig.en.pwaCopySuccess'), 'copy feedback not localized');
+            } finally {
+              if (descriptor) Object.defineProperty(app.navigator, 'clipboard', descriptor);
+              else delete app.navigator.clipboard;
+              app.eval("currentLang = 'zh'");
+              app.applyLanguage();
+            }
+          });
+          await testAsync('copy failure leaves the address available to select manually', async () => {
+            const descriptor = Object.getOwnPropertyDescriptor(app.navigator, 'clipboard');
+            try {
+              Object.defineProperty(app.navigator, 'clipboard', {
+                configurable: true, value: { writeText: () => Promise.reject(new Error('test clipboard denial')) }
+              });
+              doc.getElementById('pwaCopyUrl').click();
+              await new Promise(resolve => setTimeout(resolve, 0));
+              check(doc.getElementById('pwaCopyStatus').textContent === app.eval('i18nConfig.zh.pwaCopyFailure'), 'copy failure not reported');
+              const input = doc.getElementById('pwaSiteUrl');
+              check(input.readOnly && input.value === new URL('./', app.location.href).href, 'manual address unavailable');
+              Object.defineProperty(app.navigator, 'clipboard', { configurable: true, value: undefined });
+              doc.getElementById('pwaCopyUrl').click();
+              check(doc.getElementById('pwaCopyStatus').textContent === app.eval('i18nConfig.zh.pwaCopyFailure'), 'missing clipboard not reported');
+            } finally {
+              if (descriptor) Object.defineProperty(app.navigator, 'clipboard', descriptor);
+              else delete app.navigator.clipboard;
+            }
+          });
+          test('required-field errors follow the selected language', () => {
+            const name = doc.getElementById('newPartyName');
+            const members = doc.getElementById('newPartyMembers');
+            const originalName = name.value;
+            const originalMembers = members.value;
+            try {
+              name.value = '';
+              members.value = '';
+              check(!name.checkValidity() && !members.checkValidity(), 'empty required fields were accepted');
+              check(name.validationMessage === app.eval('i18nConfig.zh.alertPartyNameEmpty') &&
+                members.validationMessage === app.eval('i18nConfig.zh.alertMembersEmpty'), 'Chinese required messages missing');
+              app.eval("currentLang = 'en'");
+              app.applyLanguage();
+              check(doc.documentElement.lang === 'en' &&
+                name.validationMessage === app.eval('i18nConfig.en.alertPartyNameEmpty') &&
+                members.validationMessage === app.eval('i18nConfig.en.alertMembersEmpty'), 'required messages did not switch to English');
+              name.value = 'Trip';
+              name.dispatchEvent(new app.Event('input', { bubbles: true }));
+              check(name.checkValidity(), 'corrected field remained invalid');
+            } finally {
+              name.value = originalName;
+              members.value = originalMembers;
+              name.setCustomValidity('');
+              members.setCustomValidity('');
+              app.eval("currentLang = 'zh'");
+              app.applyLanguage();
+            }
+          });
+          test('party settings are collapsed by default and shortcuts open them', () => {
+            const settings = doc.getElementById('partySettings');
+            const manage = doc.getElementById('manageMembersShortcut');
+            const guide = doc.querySelector('#noMembersGuide a');
+            const warning = doc.getElementById('globalIncompleteLink');
+            const warningTarget = warning.getAttribute('href');
+            try {
+              check(!settings.open, 'party settings are not collapsed by default');
+              settings.querySelector('summary').click();
+              check(settings.open, 'settings cannot be opened manually');
+              settings.querySelector('summary').click();
+              check(!settings.open, 'settings cannot be collapsed manually');
+              for (const link of [manage, guide]) {
+                link.addEventListener('click', event => event.preventDefault(), { once: true });
+                link.click();
+                check(settings.open, 'member shortcut did not open settings');
+                settings.open = false;
+              }
+              warning.setAttribute('href', '#partySettings');
+              warning.addEventListener('click', event => event.preventDefault(), { once: true });
+              warning.click();
+              check(settings.open, 'incomplete-data shortcut did not open settings');
+            } finally {
+              settings.open = false;
+              warning.setAttribute('href', warningTarget);
+            }
+          });
+          test('member updates preserve an unfinished expense and participant choices', () => {
+            const previousParty = app.eval('currentParty');
+            const alert = app.alert;
+            try {
+              for (const fundEnabled of [false, true]) {
+                app.draftParty = {
+                  id: `draft-${fundEnabled}`, partyName: 'Draft',
+                  members: ['A', 'B'].map(id => ({ id, name: id })),
+                  items: [], settlementMode: 'minimal', collectorId: '',
+                  ...(fundEnabled ? { fundEnabled: true, fundEntries: [] } : {})
+                };
+                app.eval('currentParty = window.draftParty');
+                app.resetForm();
+                app.renderAll();
+                check(doc.getElementById('manageMembersShortcut').parentElement.className === 'split-heading', 'member shortcut is not alongside split heading');
+                doc.getElementById('itemName').value = 'Dinner';
+                doc.getElementById('itemCost').value = '80';
+                doc.getElementById('itemPayer').value = fundEnabled ? '__fund__' : 'B';
+                app.updateFundPayerForm();
+                doc.querySelector('#splitCheckboxes input[value="A"]').checked = false;
+                doc.getElementById('memberInput').value = 'A, B, C';
+                app.updateMembers();
+                const addedId = app.draftParty.members[2].id;
+                check(doc.getElementById('itemName').value === 'Dinner' && doc.getElementById('itemCost').value === '80', 'draft details changed');
+                check(doc.getElementById('itemPayer').value === (fundEnabled ? '__fund__' : 'B'), 'draft payer changed');
+                check(!doc.querySelector('#splitCheckboxes input[value="A"]').checked &&
+                  doc.querySelector('#splitCheckboxes input[value="B"]').checked &&
+                  !doc.querySelector(`#splitCheckboxes input[value="${addedId}"]`).checked, 'partial participant selection changed');
+                if (!fundEnabled) {
+                  let message = '';
+                  app.alert = text => { message = text; };
+                  doc.getElementById('memberInput').value = 'A, C';
+                  app.updateMembers();
+                  check(message === app.eval('i18nConfig[currentLang].draftPayerRemoved') &&
+                    app.draftParty.members.length === 3 && doc.getElementById('itemPayer').value === 'B', 'removed draft payer without warning');
+                  doc.getElementById('itemName').value = '';
+                  doc.getElementById('itemCost').value = '';
+                  message = '';
+                  app.updateMembers();
+                  check(message === app.eval('i18nConfig[currentLang].draftPayerRemoved') &&
+                    app.draftParty.members.length === 3, 'payer-only draft was not protected');
+                  app.alert = alert;
+                }
+                app.resetForm();
+                doc.getElementById('memberInput').value = 'A, B, C, D';
+                app.updateMembers();
+                check(Array.from(doc.querySelectorAll('#splitCheckboxes input')).every(input => input.checked), 'default all-members selection not retained');
+              }
+            } finally {
+              app.alert = alert;
+              app.resetForm();
+              app.restoreParty = previousParty;
+              app.eval('currentParty = window.restoreParty');
+              app.renderAll();
+              delete app.restoreParty;
+              delete app.draftParty;
+            }
+          });
+          test('member updates keep edits to existing expense participants', () => {
+            const previousParty = app.eval('currentParty');
+            try {
+              app.draftParty = {
+                id: 'edit-draft', partyName: 'Edit', members: ['A', 'B'].map(id => ({ id, name: id })),
+                items: [{ id: 1, name: 'Taxi', cost: 50, payerId: 'B', splitWith: ['A'] }],
+                settlementMode: 'minimal', collectorId: ''
+              };
+              app.eval('currentParty = window.draftParty');
+              app.resetForm();
+              app.renderAll();
+              app.editItem(1);
+              doc.getElementById('memberInput').value = 'A, B, C';
+              app.updateMembers();
+              check(doc.getElementById('itemPayer').value === 'B' && doc.getElementById('itemName').value === 'Taxi', 'edit draft changed');
+              check(doc.querySelector('#splitCheckboxes input[value="A"]').checked &&
+                Array.from(doc.querySelectorAll('#splitCheckboxes input')).filter(input => input.checked).length === 1, 'edit participants changed');
+            } finally {
+              app.resetForm();
+              app.restoreParty = previousParty;
+              app.eval('currentParty = window.restoreParty');
+              app.renderAll();
+              delete app.restoreParty;
+              delete app.draftParty;
+            }
+          });
+          test('memberless parties guide setup and restore dependent actions', () => {
+            const previousParty = app.eval('currentParty');
+            try {
+              for (const fundEnabled of [false, true]) {
+                app.emptyMembersParty = {
+                  id: `empty-${fundEnabled}`, partyName: 'Old party', members: [],
+                  items: [{ id: 1, name: 'Old expense', cost: 5, payerId: '', splitWith: [], ...(fundEnabled ? { paidFromFund: true } : {}) }],
+                  settlementMode: 'minimal', collectorId: '',
+                  ...(fundEnabled ? { fundEnabled: true, fundEntries: [{ type: 'in', note: 'Old deposit', cents: 1000 }] } : {})
+                };
+                app.eval('currentParty = window.emptyMembersParty');
+                const original = JSON.stringify(app.emptyMembersParty);
+                app.renderAll();
+                check(JSON.stringify(app.emptyMembersParty) === original, 'rendering changed saved accounting data');
+                check(doc.getElementById('noMembersGuide').style.display === 'block' &&
+                  doc.querySelector('#noMembersGuide a').getAttribute('href') === '#memberInput', 'member setup guidance missing');
+                check(doc.getElementById('expenseFields').disabled && doc.getElementById('itemName').matches(':disabled'), 'expense fields still enabled');
+                check(doc.querySelector('#itemList .btn-warning').disabled && doc.getElementById('itemList').textContent.includes('Old expense'), 'existing expense unavailable or editable');
+                check(doc.getElementById('noMembersSettlement').style.display === 'block' &&
+                  doc.getElementById('copyWhatsApp').disabled && doc.getElementById('settlementMode').disabled &&
+                  doc.getElementById('fundPlanMode').disabled, 'settlement actions still enabled');
+                check(doc.getElementById('settlementPlan').textContent.includes('加入成員'), 'settlement implies it is complete');
+                check(!doc.getElementById('memberInput').disabled && !doc.querySelector('#partyArchive button').disabled, 'member setup or backup disabled');
+                if (fundEnabled) {
+                  check(doc.getElementById('noMembersFund').style.display === 'block' && doc.getElementById('fundEntryFields').disabled, 'fund transaction still enabled');
+                  check(doc.getElementById('fundEntryList').textContent.includes('Old deposit'), 'fund history hidden');
+                  check(doc.querySelector('#fundEntryList .fund-entry-assign button').disabled, 'unassigned entry could be assigned without members');
+                }
+                app.eval("currentLang = 'en'");
+                app.renderAll();
+                check(doc.getElementById('noMembersGuide').textContent.includes('Add members') &&
+                  doc.getElementById('settlementPlan').textContent.includes('Add members'), 'empty-state guidance not translated');
+                app.eval("currentLang = 'zh'");
+                doc.getElementById('memberInput').value = 'A';
+                app.updateMembers();
+                check(!doc.getElementById('expenseFields').disabled && !doc.getElementById('fundEntryFields').disabled &&
+                  !doc.getElementById('copyWhatsApp').disabled, 'actions did not recover after adding a member');
+                check(doc.getElementById('noMembersGuide').style.display === 'none' &&
+                  doc.getElementById('noMembersSettlement').style.display === 'none', 'guidance still visible after adding a member');
+              }
+            } finally {
+              app.restoreParty = previousParty;
+              app.eval("currentParty = window.restoreParty; currentLang = 'zh'");
+              app.renderAll();
+              delete app.restoreParty;
+              delete app.emptyMembersParty;
+            }
+          });
+          test('empty database opens setup and offers backup import', () => {
+            const previousDb = app.eval('db');
+            const previousParty = app.eval('currentParty');
+            const storedDb = app.localStorage.getItem('party_splitter_db');
+            try {
+              app.localStorage.setItem('party_splitter_db', JSON.stringify({ currentId: null, parties: [] }));
+              app.onload();
+              check(app.eval('db.parties.length') === 0, 'first launch persisted an empty party');
+              check(doc.getElementById('partySetupDialog').open, 'first launch did not open setup');
+              check(doc.getElementById('partySetupCancel').hidden && !doc.getElementById('partySetupImport').hidden, 'first-launch actions incorrect');
+              app.importBackupFromSetup();
+              check(!doc.getElementById('partySetupDialog').open && doc.getElementById('partyArchive').open, 'backup import did not reveal archive');
+              check(doc.getElementById('importPanel').style.display === 'block', 'backup import panel did not open');
+            } finally {
+              if (storedDb === null) app.localStorage.removeItem('party_splitter_db');
+              else app.localStorage.setItem('party_splitter_db', storedDb);
+              app.restoreDb = previousDb;
+              app.restoreParty = previousParty;
+              app.eval('db = window.restoreDb; currentParty = window.restoreParty');
+              app.closePartySetup();
+              app.renderAll();
+              delete app.restoreDb;
+              delete app.restoreParty;
+            }
+          });
+          test('validation errors focus the relevant field', () => {
+            const previousParty = app.eval('currentParty');
+            const focus = app.HTMLElement.prototype.focus;
+            let focused;
+            try {
+              app.focusParty = {
+                id: 'focus', partyName: 'Focus',
+                members: ['A', 'B'].map(id => ({ id, name: id })),
+                items: [], settlementMode: 'minimal', collectorId: '',
+                fundEnabled: true, fundEntries: [{ type: 'in', note: 'Old', cents: 1000 }]
+              };
+              app.eval('currentParty = window.focusParty');
+              app.resetForm();
+              app.renderAll();
+              app.HTMLElement.prototype.focus = function () { focused = this; };
+
+              app.saveItem();
+              check(focused === doc.getElementById('itemName'), 'missing expense name was not focused');
+              doc.getElementById('itemName').value = 'Food';
+              app.saveItem();
+              check(focused === doc.getElementById('itemCost'), 'invalid expense amount was not focused');
+              doc.getElementById('itemCost').value = '20';
+              doc.querySelectorAll('#splitCheckboxes input').forEach(input => { input.checked = false; });
+              app.saveItem();
+              check(focused === doc.querySelector('#splitCheckboxes input'), 'missing expense participants were not focused');
+
+              doc.getElementById('fundEntryType').value = 'in';
+              app.updateFundEntryForm();
+              doc.getElementById('fundEntryMember').value = '';
+              app.addFundEntry();
+              check(focused === doc.getElementById('fundEntryMember'), 'missing fund member was not focused');
+              doc.getElementById('fundEntryMember').value = 'A';
+              doc.getElementById('fundEntryNote').value = '';
+              app.addFundEntry();
+              check(focused === doc.getElementById('fundEntryNote'), 'missing fund description was not focused');
+              doc.getElementById('fundEntryNote').value = 'Deposit';
+              doc.getElementById('fundEntryAmount').value = '';
+              app.addFundEntry();
+              check(focused === doc.getElementById('fundEntryAmount'), 'invalid fund amount was not focused');
+              doc.getElementById('fundEntryType').value = 'transfer';
+              app.updateFundEntryForm();
+              doc.getElementById('fundTransferFrom').value = 'A';
+              doc.getElementById('fundTransferTo').value = 'A';
+              app.addFundEntry();
+              check(focused === doc.getElementById('fundTransferTo'), 'identical transfer recipient was not focused');
+              doc.getElementById('fundEntryType').value = 'in-batch';
+              app.updateFundEntryForm();
+              app.addFundEntry();
+              check(focused === doc.querySelector('#fundBatchMembers input'), 'missing batch participants were not focused');
+
+              const assignment = doc.querySelector('.fund-entry-assign');
+              assignment.querySelector('select').value = 'A';
+              assignment.querySelector('input').value = '0';
+              assignment.querySelector('button').click();
+              check(focused === assignment.querySelector('input'), 'invalid assignment amount was not focused');
+              doc.getElementById('memberInput').value = '';
+              app.updateMembers();
+              check(focused === doc.getElementById('memberInput'), 'invalid member list was not focused');
+              doc.getElementById('importTextarea').value = '';
+              app.importPartyJson();
+              check(focused === doc.getElementById('importTextarea'), 'empty import was not focused');
+              doc.getElementById('newPartyName').value = ' ';
+              doc.getElementById('newPartyMembers').value = 'A';
+              app.createNewPartyFromForm({ preventDefault() {} });
+              check(focused === doc.getElementById('newPartyName'), 'blank party name was not focused');
+              doc.getElementById('newPartyName').value = 'Trip';
+              doc.getElementById('newPartyMembers').value = 'A, a';
+              app.createNewPartyFromForm({ preventDefault() {} });
+              check(focused === doc.getElementById('newPartyMembers'), 'duplicate party members were not focused');
+            } finally {
+              app.HTMLElement.prototype.focus = focus;
+              app.resetForm();
+              app.restoreParty = previousParty;
+              app.eval('currentParty = window.restoreParty');
+              app.renderAll();
+              delete app.restoreParty;
+              delete app.focusParty;
+            }
+          });
+          test('party form submits only valid input and localizes errors', () => {
+            const previousDb = app.eval('db');
+            const previousParty = app.eval('currentParty');
+            const alert = app.alert;
+            const name = doc.getElementById('newPartyName');
+            const members = doc.getElementById('newPartyMembers');
+            const form = name.form;
+            const setValue = (input, value) => {
+              input.value = value;
+              input.dispatchEvent(new app.Event('input', { bubbles: true }));
+            };
+            let alertMessage = '';
+            try {
+              app.eval('db = { currentId: null, parties: [] }; currentParty = window.testParty');
+              app.alert = message => { alertMessage = message; };
+              app.createNewParty();
+              for (const language of ['zh', 'en']) {
+                app.eval(`currentLang = '${language}'`);
+                app.applyLanguage();
+                setValue(name, '');
+                setValue(members, '');
+                form.requestSubmit();
+                check(name.validationMessage === app.eval(`i18nConfig.${language}.alertPartyNameEmpty`), 'name required message not localized');
+                setValue(name, 'Trip');
+                form.requestSubmit();
+                check(members.validationMessage === app.eval(`i18nConfig.${language}.alertMembersEmpty`), 'members required message not localized');
+                for (const invalidMembers of [' ', ',，']) {
+                  setValue(members, invalidMembers);
+                  form.requestSubmit();
+                  check(alertMessage === app.eval(`i18nConfig.${language}.alertMembersEmpty`), 'invalid members message not localized');
+                  alertMessage = '';
+                }
+                setValue(name, ' ');
+                setValue(members, 'A');
+                form.requestSubmit();
+                check(alertMessage === app.eval(`i18nConfig.${language}.alertPartyNameEmpty`), 'blank name message not localized');
+                alertMessage = '';
+                check(app.eval('db.parties.length') === 0, 'invalid form created a party');
+              }
+              setValue(name, 'Trip');
+              setValue(members, 'A, B');
+              form.requestSubmit();
+              check(app.eval('db.parties.length') === 1 && !doc.getElementById('partySetupDialog').open, 'corrected form did not create a party');
+            } finally {
+              app.alert = alert;
+              if (doc.getElementById('partySetupDialog').open) app.closePartySetup();
+              app.restoreDb = previousDb;
+              app.restoreParty = previousParty;
+              app.eval("db = window.restoreDb; currentParty = window.restoreParty; currentLang = 'zh'");
+              app.applyLanguage();
+              app.renderAll();
+              delete app.restoreDb;
+              delete app.restoreParty;
+            }
+          });
+          test('new party setup creates a complete party before accounting', () => {
+            const previousDb = app.eval('db');
+            const previousParty = app.eval('currentParty');
+            const alert = app.alert;
+            try {
+              app.eval('db = { currentId: null, parties: [] }; currentParty = window.testParty');
+              app.createNewParty();
+              check(doc.getElementById('partySetupDialog').open, 'setup dialog did not open');
+              check(doc.getElementById('partySetupCancel').hidden, 'first party can be dismissed into an empty app');
+              check(!doc.getElementById('partySetupImport').hidden, 'first-party backup import unavailable');
+              doc.getElementById('newPartyName').value = 'Weekend trip';
+              doc.getElementById('newPartyMembers').value = 'Terry, terry';
+              let alertMessage = '';
+              app.alert = message => { alertMessage = message; };
+              app.createNewPartyFromForm({ preventDefault() {} });
+              check(alertMessage === app.eval("i18nConfig[currentLang].alertDuplicateMembers"), 'duplicate names were not rejected');
+              check(app.eval('db.parties.length') === 0, 'invalid form created a party');
+
+              doc.getElementById('newPartyMembers').value = 'Terry, Eddy';
+              doc.getElementById('newPartyFund').checked = true;
+              app.createNewPartyFromForm({ preventDefault() {} });
+              const created = app.eval('currentParty');
+              check(created.partyName === 'Weekend trip' && created.members.map(member => member.name).join(',') === 'Terry,Eddy', 'party details were not saved');
+              check(created.fundEnabled && created.fundEntries.length === 0 && created.fundPlanMode === 'unified', 'optional fund setup incorrect');
+              check(app.eval('db.parties.length') === 1 && app.eval('db.parties[0].id') === created.id && app.eval('currentParty.id') === created.id, 'new party was not made active');
+              check(!doc.getElementById('partySetupDialog').open, 'setup dialog stayed open after creation');
+            } finally {
+              app.alert = alert;
+              if (doc.getElementById('partySetupDialog').open) app.closePartySetup();
+              app.restoreDb = previousDb;
+              app.restoreParty = previousParty;
+              app.eval('db = window.restoreDb; currentParty = window.restoreParty');
+              app.renderAll();
+              delete app.restoreDb;
+              delete app.restoreParty;
+            }
+          });
+          test('failed party creation leaves the database unchanged', () => {
+            const previousDb = app.eval('db');
+            const previousParty = app.eval('currentParty');
+            const save = app.saveDB;
+            try {
+              app.eval('db = { currentId: null, parties: [] }; currentParty = window.testParty');
+              app.createNewParty();
+              doc.getElementById('newPartyName').value = 'Storage failure';
+              doc.getElementById('newPartyMembers').value = 'Terry';
+              app.saveDB = () => { throw new Error('test party storage failure'); };
+              app.createNewPartyFromForm({ preventDefault() {} });
+              check(app.eval('db.parties.length') === 0 && app.eval('currentParty') === app.testParty, 'failed save left a partial party');
+              check(doc.getElementById('partySetupDialog').open, 'failed save closed the setup dialog');
+            } finally {
+              app.saveDB = save;
+              if (doc.getElementById('partySetupDialog').open) app.closePartySetup();
+              app.restoreDb = previousDb;
+              app.restoreParty = previousParty;
+              app.eval('db = window.restoreDb; currentParty = window.restoreParty');
+              app.renderAll();
+              delete app.restoreDb;
+              delete app.restoreParty;
+            }
+          });
+          test('theme selector persists appearance without changing party accounting', () => {
+            const theme = app.eval('currentTheme');
+            const storedTheme = app.localStorage.getItem('party_splitter_theme');
+            const party = JSON.stringify(app.testParty);
+            try {
+              for (const value of ['light', 'dark', 'system']) {
+                app.updateTheme(value);
+                check(app.eval('currentTheme') === value && app.document.documentElement.dataset.theme === value, 'theme not applied');
+                check(app.localStorage.getItem('party_splitter_theme') === value, 'theme not persisted');
+                check(JSON.stringify(app.testParty) === party, 'theme changed accounting data');
+              }
+              app.updateTheme('invalid');
+              check(app.eval('currentTheme') === 'system' && doc.getElementById('themeSelector').value === 'system', 'invalid theme accepted');
+            } finally {
+              app.updateTheme(theme);
+              if (storedTheme === null) app.localStorage.removeItem('party_splitter_theme');
+              else app.localStorage.setItem('party_splitter_theme', storedTheme);
+            }
+          });
+          test('batch preview reflects selected members and valid amounts', () => {
+            try {
+              doc.getElementById('fundEntryType').value = 'in-batch';
+              app.updateFundEntryForm();
+              doc.querySelector('#fundBatchMembers input[value="A"]').checked = true;
+              doc.getElementById('fundEntryAmount').value = '12.34';
+              app.updateFundBatchPreview();
+              check(doc.getElementById('fundBatchPreview').textContent.includes('A') &&
+                doc.getElementById('fundBatchPreview').textContent.includes('$12.34 × 1 = $12.34'), 'incorrect batch preview');
+              app.selectAllFundBatchMembers();
+              check(doc.getElementById('fundBatchPreview').textContent.includes('$12.34 × 2 = $24.68'), 'selection did not update preview');
+              check(doc.getElementById('fundSubmit').textContent.includes('$24.68'), 'button total missing');
+              doc.getElementById('fundEntryAmount').value = '1.234';
+              app.updateFundBatchPreview();
+              check(!doc.getElementById('fundSubmit').textContent.includes('$'), 'invalid amount displayed as a valid total');
+            } finally {
+              doc.querySelectorAll('#fundBatchMembers input').forEach(input => { input.checked = false; });
+              doc.getElementById('fundEntryAmount').value = '';
+              doc.getElementById('fundEntryType').value = 'in';
+              app.renderAll();
+            }
+          });
+          test('global fund warnings link to hidden incomplete records', () => {
+            const entries = app.testParty.fundEntries;
+            try {
+              app.testParty.fundEntries = [
+                { type: 'in', note: 'unassigned', cents: 100 },
+                ...['one', 'two', 'three', 'four'].map(note => ({ type: 'out', note, cents: 100, memberId: 'A' }))
+              ];
+              app.renderAll();
+              check(doc.getElementById('globalFundWarning').style.display === 'block', 'negative fund warning missing');
+              check(doc.getElementById('globalFundIncomplete').style.display === 'block', 'incomplete data warning missing');
+              check(doc.getElementById('globalIncompleteLink').getAttribute('href') === '#fundCard', 'warning links to wrong section');
+              app.openFundIssues();
+              check(doc.getElementById('fundEntryList').textContent.includes('unassigned'), 'warning did not reveal hidden entry');
+            } finally {
+              app.testParty.fundEntries = entries;
+              if (doc.getElementById('fundHistoryToggle').getAttribute('aria-expanded') === 'true') app.toggleFundHistory();
+              app.renderAll();
+            }
+          });
+          test('member dialog displays the existing breakdown', () => {
+            app.showMemberBreakdown('A');
+            check(doc.getElementById('memberDialog').open, 'member dialog did not open');
+            check(doc.getElementById('memberDialogText').textContent === app.getMemberBreakdownText('A'), 'breakdown changed');
+            doc.getElementById('memberDialog').close();
+          });
+          test('expense participant shortcuts change only the selection', () => {
+            const before = JSON.stringify(app.testParty);
+            app.selectExpenseSplits(false);
+            check(doc.querySelectorAll('#splitCheckboxes input:checked').length === 0, 'clear did not clear selections');
+            app.selectExpenseSplits(true);
+            check(doc.querySelectorAll('#splitCheckboxes input:checked').length === 2, 'select all missed members');
+            check(JSON.stringify(app.testParty) === before, 'selection changed saved data');
+          });
+          test('compact history shows latest entries and warns about hidden unassigned entries', () => {
+            const entries = app.testParty.fundEntries;
+            try {
+              app.testParty.fundEntries = [
+                { type: 'in', note: 'unassigned', cents: 100 },
+                ...['first', 'second', 'third', 'fourth'].map(note => ({ type: 'in', note, cents: 100, memberId: 'A' }))
+              ];
+              app.renderAll();
+              const list = doc.getElementById('fundEntryList');
+              const toggle = doc.getElementById('fundHistoryToggle');
+              check(!doc.getElementById('fundEntryForm').open, 'transaction form not initially collapsed');
+              check(list.querySelectorAll('.fund-entry').length === 3 && !list.textContent.includes('first'), 'history did not show latest three');
+              check(list.textContent.indexOf('fourth') < list.textContent.indexOf('third'), 'history order incorrect');
+              check(doc.getElementById('fundHistoryUnassigned').style.display === 'block', 'hidden unassigned entry not signalled');
+              toggle.click();
+              check(list.querySelectorAll('.fund-entry').length === 5 && list.textContent.includes('unassigned'), 'expanded history missing entries');
+              check(toggle.getAttribute('aria-expanded') === 'true', 'expanded state not exposed');
+              app.confirm = () => true;
+              list.querySelector('.fund-entry button').click();
+              check(!app.testParty.fundEntries.some(entry => entry.note === 'fourth'), 'deleted incorrect entry');
+              check(app.testParty.fundEntries[0].note === 'unassigned', 'deleted hidden entry');
+              toggle.click();
+              check(list.querySelectorAll('.fund-entry').length === 3, 'history did not collapse');
+            } finally {
+              app.testParty.fundEntries = entries;
+              app.confirm = originalConfirm;
+              app.renderAll();
+            }
+          });
+          test('batch deposits require confirmation and save separate selected members atomically', () => {
+            const entries = app.testParty.fundEntries;
+            let message = '';
+            try {
+              doc.getElementById('fundEntryForm').open = true;
+              doc.getElementById('fundEntryType').value = 'in-batch';
+              app.updateFundEntryForm();
+              doc.getElementById('fundEntryNote').value = 'Deposit';
+              doc.getElementById('fundEntryAmount').value = '100';
+              let confirmations = 0;
+              app.confirm = text => { message = text; confirmations++; return false; };
+              app.addFundEntry();
+              check(confirmations === 0 && app.testParty.fundEntries === entries, 'empty selection accepted');
+              doc.querySelector('#fundBatchMembers input[value="A"]').checked = true;
+              doc.querySelector('#fundBatchMembers input[value="B"]').checked = true;
+              app.addFundEntry();
+              check(confirmations === 1 && message.includes('A, B') && message.includes('$200.00'), 'confirmation omitted members or total');
+              check(app.testParty.fundEntries === entries, 'cancelled confirmation saved entries');
+              app.confirm = () => true;
+              app.addFundEntry();
+              const added = app.testParty.fundEntries.slice(entries.length);
+              check(added.length === 2 && added.every(entry => entry.type === 'in' && entry.cents === 10000), 'incorrect batch entries');
+              check(added.map(entry => entry.memberId).join(',') === 'A,B', 'batch members incorrect');
+              check(app.fundBalance() === 60000 && app.fundLedger().totals.A.contributed === 30000, 'batch did not update balances');
+              check(!doc.querySelector('#fundBatchMembers input:checked'), 'batch selection not cleared');
+              check(doc.getElementById('fundEntryAmount').value === '', 'amount not cleared after saving');
+              doc.querySelector('#fundBatchMembers input[value="A"]').checked = true;
+              doc.getElementById('fundEntryNote').value = 'Top-up';
+              doc.getElementById('fundEntryAmount').value = '2.50';
+              const savedEntries = app.testParty.fundEntries;
+              app.saveDB = () => { throw new Error('test batch storage failure'); };
+              app.addFundEntry();
+              check(app.testParty.fundEntries === savedEntries && savedEntries.length === entries.length + 2, 'failed batch partially saved');
+              check(doc.querySelector('#fundBatchMembers input[value="A"]').checked && doc.getElementById('fundEntryAmount').value === '2.50', 'failed batch lost input');
+              app.saveDB = () => {};
+              app.addFundEntry();
+              check(app.testParty.fundEntries.length === entries.length + 3 && app.testParty.fundEntries[entries.length + 2].memberId === 'A', 'unselected member received a deposit');
+            } finally {
+              app.testParty.fundEntries = entries;
+              app.saveDB = () => {};
+              app.confirm = originalConfirm;
+              doc.getElementById('fundEntryType').value = 'in';
+              doc.getElementById('fundEntryForm').open = false;
+              app.renderAll();
+            }
+          });
+          test('single refunds and direct transfers remain available', () => {
+            const entries = app.testParty.fundEntries;
+            try {
+              doc.getElementById('fundEntryType').value = 'out';
+              app.updateFundEntryForm();
+              doc.getElementById('fundEntryMember').value = 'A';
+              doc.getElementById('fundEntryNote').value = 'Refund';
+              doc.getElementById('fundEntryAmount').value = '10';
+              app.addFundEntry();
+              check(app.testParty.fundEntries[entries.length].type === 'out' && app.fundBalance() === 39000, 'refund failed');
+              check(doc.querySelector('#fundEntryList .fund-entry').textContent.includes('-$10.00'), 'fund payout direction missing');
+              doc.getElementById('fundEntryType').value = 'transfer';
+              app.updateFundEntryForm();
+              doc.getElementById('fundTransferFrom').value = 'B';
+              doc.getElementById('fundTransferTo').value = 'A';
+              doc.getElementById('fundEntryNote').value = 'Taxi';
+              doc.getElementById('fundEntryAmount').value = '5';
+              app.addFundEntry();
+              const last = app.testParty.fundEntries[entries.length + 1];
+              check(last.type === 'transfer' && last.fromId === 'B' && last.toId === 'A' && app.fundBalance() === 39000, 'direct transfer failed');
+              check(!doc.querySelector('#fundEntryList .fund-entry').textContent.includes('-$5.00'), 'member transfer shown as fund payout');
+            } finally {
+              app.testParty.fundEntries = entries;
+              doc.getElementById('fundEntryType').value = 'in';
+              app.renderAll();
+            }
+          });
+          test('switching parties clears an unfinished batch form', () => {
+            app.otherParty = {
+              id: 'other', partyName: 'Other', members: [{ id: 'A', name: 'A' }],
+              fundEnabled: true, fundEntries: [], items: [], settlementMode: 'minimal'
+            };
+            try {
+              doc.getElementById('fundEntryForm').open = true;
+              doc.getElementById('fundEntryType').value = 'in-batch';
+              app.updateFundEntryForm();
+              doc.querySelector('#fundBatchMembers input[value="A"]').checked = true;
+              doc.getElementById('fundEntryAmount').value = '100';
+              app.eval('currentParty = window.otherParty');
+              app.renderAll();
+              check(!doc.getElementById('fundEntryForm').open && doc.getElementById('fundEntryType').value === 'in', 'form stayed open on another party');
+              check(!doc.querySelector('#fundBatchMembers input:checked') && !doc.getElementById('fundEntryAmount').value, 'unfinished batch carried to another party');
+            } finally {
+              app.eval('currentParty = window.testParty');
+              delete app.otherParty;
+              app.renderAll();
+            }
+          });
+          test('fund expense and personal advance reconcile with the fund', () => {
+            doc.getElementById('itemPayer').value = '__fund__';
+            app.updateFundPayerForm();
+            doc.getElementById('itemName').value = 'Pizza';
+            doc.getElementById('itemCost').value = '200';
+            app.updateFundPreview();
+            check(doc.getElementById('fundPreview').textContent.includes('$200.00'), 'wrong projected balance');
+            app.saveItem();
+            check(app.testParty.items[0].splitWith.join(',') === 'A,B', 'participants not saved');
+            check(app.fundBalance(app.testParty) === 20000, 'incorrect fund balance');
+            doc.getElementById('itemPayer').value = 'A';
+            app.updateFundPayerForm();
+            doc.getElementById('itemName').value = 'Taxi';
+            doc.getElementById('itemCost').value = '100';
+            app.saveItem();
+            const ledger = app.fundLedger(app.testParty);
+            check(ledger.complete && ledger.totals.A.net === 15000 && ledger.totals.B.net === 5000, 'incorrect unified net');
+            check(ledger.totals.A.due === 15000 && ledger.totals.A.paid === 10000, 'incorrect expense totals');
+            const detail = app.getMemberBreakdownText('A');
+            check(detail.includes('Pizza (公款支付): -$100.00'), 'fund item missing from participant details');
+            check(detail.includes('Taxi: +$100.00') && detail.includes('淨額: +$150.00'), 'missing personal advance or net');
+            check(doc.getElementById('settlementPlan').textContent.includes('A: $150.00'), 'missing fund payout');
+          });
+          test('settlement fund balance updates and hides for ordinary parties', () => {
+            const banner = doc.getElementById('settlementFundBalance');
+            const display = doc.getElementById('settlementFundBalanceDisplay');
+            const entries = app.testParty.fundEntries;
+            try {
+              check(banner.style.display === 'flex' && display.textContent === '$200.00', 'missing current balance');
+              check(doc.getElementById('quickFundBalance').textContent === '$200.00' &&
+                doc.getElementById('quickTotal').textContent === '$300.00', 'incorrect top summary');
+              app.testParty.fundEntries = [...entries, { type: 'out', note: 'refund', cents: 20000, memberId: 'A' }];
+              app.renderAll();
+              check(display.textContent === '$0.00', 'zero balance not updated');
+              app.testParty.fundEntries.push({ type: 'out', note: 'refund', cents: 1, memberId: 'A' });
+              app.renderAll();
+              check(display.textContent === '-$0.01' && display.style.color === 'var(--danger)', 'negative balance not shown');
+              check(doc.getElementById('quickFundBalance').textContent === '-$0.01', 'top fund balance not updated');
+              app.eval("currentLang = 'en'");
+              app.renderAll();
+              check(banner.textContent.includes('Fund balance'), 'balance label not translated');
+              app.testParty.fundEnabled = false;
+              app.renderAll();
+              check(banner.style.display === 'none', 'ordinary party shows fund balance');
+              check(doc.getElementById('quickFundBox').style.display === 'none', 'ordinary party shows top fund balance');
+            } finally {
+              app.testParty.fundEnabled = true;
+              app.testParty.fundEntries = entries;
+              app.eval("currentLang = 'zh'");
+              app.renderAll();
+            }
+          });
+          test('separate mode routes personal expenses directly between members', () => {
+            app.updateFundPlanMode('separate');
+            const plan = doc.getElementById('settlementPlan').textContent;
+            check(plan.includes('公款 ➡️ A: $100.00') && plan.includes('公款 ➡️ B: $100.00'), 'incorrect fund refunds');
+            check(plan.includes('B ➡️ A: $50.00'), 'personal advance routed through fund');
+            check(app.testParty.fundPlanMode === 'separate', 'mode was not saved');
+            app.renderAll();
+            check(doc.getElementById('fundPlanMode').value === 'separate', 'mode did not persist');
+            const ledger = app.fundLedger();
+            check(ledger.totals.A.net === 15000 && ledger.totals.B.net === 5000, 'switch changed combined balances');
+            app.updateFundPlanMode('unified');
+            check(doc.getElementById('settlementPlan').textContent.includes('A: $150.00'), 'unified mode did not return');
+          });
+          test('direct transfers and fund payouts reduce outstanding balances', () => {
+            app.testParty.fundEntries.push({ type: 'transfer', note: 'direct', cents: 3000, fromId: 'B', toId: 'A' });
+            app.renderAll();
+            let ledger = app.fundLedger(app.testParty);
+            check(ledger.totals.A.net === 12000 && ledger.totals.B.net === 8000, 'direct transfer not applied');
+            check(app.fundBalance(app.testParty) === 20000, 'direct transfer changed fund cash');
+            app.updateFundPlanMode('separate');
+            check(doc.getElementById('settlementPlan').textContent.includes('B ➡️ A: $20.00'), 'separate personal transfer not reduced');
+            app.testParty.fundEntries.push(
+              { type: 'out', note: 'refund A', cents: 12000, memberId: 'A' },
+              { type: 'out', note: 'refund B', cents: 8000, memberId: 'B' }
+            );
+            app.renderAll();
+            ledger = app.fundLedger(app.testParty);
+            check(ledger.totals.A.net === 0 && ledger.totals.B.net === 0 && app.fundBalance(app.testParty) === 0, 'settlement not cleared');
+            const separatePlan = doc.getElementById('settlementPlan').textContent;
+            check(separatePlan.includes('A ➡️ 💰 公款: $20.00') && separatePlan.includes('B ➡️ A: $20.00'), 'split balances incorrectly offset');
+            app.updateFundPlanMode('unified');
+            check(doc.getElementById('settlementPlan').textContent.includes('全部結清'), 'settled plan missing');
+          });
+          test('personal expenses do not route through an empty fund', () => {
+            const sample = {
+              members: ['A', 'B'].map(id => ({ id, name: id })),
+              fundEntries: [], fundPlanMode: 'separate',
+              items: [{ name: 'Taxi', cost: 100, payerId: 'A', splitWith: ['A', 'B'] }]
+            };
+            const plan = app.fundPlans(sample, app.fundLedger(sample));
+            check(plan.includes('B ➡️ A: $50.00'), 'missing direct personal settlement');
+            check(!plan.includes('公款 ➡️ A'), 'fund involved in personal expense');
+          });
+          test('negative fund does not suppress separate personal transfers', () => {
+            const sample = {
+              members: ['A', 'B'].map(id => ({ id, name: id })),
+              fundEntries: [{ type: 'in', note: 'deposit', cents: 1000, memberId: 'A' }],
+              fundPlanMode: 'separate',
+              items: [
+                { name: 'Pizza', cost: 100, paidFromFund: true, splitWith: ['A', 'B'] },
+                { name: 'Taxi', cost: 100, payerId: 'A', splitWith: ['A', 'B'] }
+              ]
+            };
+            const plan = app.fundPlans(sample, app.fundLedger(sample));
+            check(plan.includes('公款餘額為負') && plan.includes('B ➡️ A: $50.00'), 'fund shortfall affected personal plan');
+            sample.fundEntries[0] = { type: 'in', note: 'legacy', cents: 1000 };
+            check(!app.fundPlans(sample, app.fundLedger(sample)).includes('B ➡️ A'), 'incomplete data produced a plan');
+          });
+          test('members referenced by fund records cannot be removed', () => {
+            doc.getElementById('memberInput').value = 'B';
+            app.updateMembers();
+            check(app.testParty.members.map(member => member.id).join(',') === 'A,B', 'referenced member was removed');
+          });
+          test('remainder cents are assigned deterministically', () => {
+            const sample = {
+              members: ['A', 'B', 'C'].map(id => ({ id, name: id })),
+              fundEntries: [{ type: 'in', note: 'deposit', cents: 1, memberId: 'A' }],
+              items: [{ name: 'item', cost: 0.01, paidFromFund: true, splitWith: ['A', 'B', 'C'] }]
+            };
+            const ledger = app.fundLedger(sample);
+            check(ledger.complete && ledger.totals.A.due === 1 && ledger.totals.B.due === 0 && ledger.totals.C.due === 0, 'incorrect cent split');
+            check(ledger.totals.A.net === 0, 'fund and member balances disagree');
+          });
+          test('unequal deposits collect shortfalls before refunding', () => {
+            const sample = {
+              members: ['A', 'B'].map(id => ({ id, name: id })),
+              fundEntries: [{ type: 'in', note: 'A', cents: 20000, memberId: 'A' }],
+              items: [{ name: 'Pizza', cost: 100, paidFromFund: true, splitWith: ['A', 'B'] }]
+            };
+            const ledger = app.fundLedger(sample);
+            check(ledger.complete && ledger.totals.A.net === 15000 && ledger.totals.B.net === -5000, 'incorrect unequal net');
+            const plan = app.fundPlan(sample, ledger);
+            check(plan.indexOf('B ➡️') < plan.indexOf('➡️ A') && plan.includes('$50.00') && plan.includes('$150.00'), 'wrong settlement order');
+            sample.items[0].cost = 300;
+            check(app.fundPlan(sample, app.fundLedger(sample)).includes('公款餘額為負'), 'negative cash did not block plan');
+          });
+          test('older entries and missing participants block settlement until assigned', () => {
+            app.testParty.fundEntries[0] = { type: 'in', note: 'legacy', cents: 20000 };
+            app.testParty.items[0].splitWith = [];
+            app.renderAll();
+            check(doc.getElementById('itemList').textContent.includes('未記錄參與成員'), 'missing legacy notice');
+            check(doc.getElementById('fundUnassignedNotice').style.display === 'block', 'missing settlement warning');
+            check(doc.querySelector('#summaryTable tr').cells[3].textContent === '—', 'incomplete settlement displayed');
+            app.assignFundEntry(0, 'A', '100');
+            check(app.testParty.fundEntries[1].cents === 10000 && !app.testParty.fundEntries[1].memberId, 'legacy remainder lost');
+            app.assignFundEntry(1, 'A', '100');
+            check(!app.fundLedger().complete, 'missing participants ignored');
+            app.editItem(app.testParty.items[0].id);
+            check(doc.querySelectorAll('#splitCheckboxes input:checked').length === 0, 'assumed participants');
+            app.saveItem();
+            check(app.testParty.items[0].splitWith.length === 0, 'saved without participants');
+            doc.querySelector('#splitCheckboxes input[value="B"]').checked = true;
+            app.saveItem();
+            check(app.fundLedger().complete && app.getMemberBreakdownText('B').includes('Pizza (公款支付): -$200.00'), 'selected participant not saved');
+          });
+          test('failed fund saves roll back changes', () => {
+            const before = JSON.stringify(app.testParty.fundEntries);
+            const save = app.saveDB;
+            app.saveDB = () => { throw new Error('test storage failure'); };
+            try {
+              check(!app.saveFundFields({ fundEntries: [] }), 'failed save reported success');
+              check(JSON.stringify(app.testParty.fundEntries) === before, 'failed save changed fund entries');
+            } finally {
+              app.saveDB = save;
+            }
+          });
+          test('failed imports keep the previous database and party', () => {
+            const originalDb = app.eval('db');
+            const save = app.saveDB;
+            doc.getElementById('importTextarea').value = JSON.stringify({
+              id: 'import-test', members: [{ id: 'A', name: 'A' }], items: []
+            });
+            app.saveDB = () => { throw new Error('test import failure'); };
+            try {
+              app.importPartyJson();
+              check(app.eval('db') === originalDb && app.eval('currentParty') === app.testParty, 'failed import changed active data');
+            } finally {
+              app.saveDB = save;
+            }
+          });
+        } finally {
+          app.restoreParty = originalParty;
+          app.restoreDb = originalDb;
+          app.restoreLanguage = originalLanguage;
+          app.eval('db = window.restoreDb; currentParty = window.restoreParty; currentLang = window.restoreLanguage');
+          app.saveDB = originalSave;
+          app.alert = originalAlert;
+          app.confirm = originalConfirm;
+          delete app.testParty;
+          delete app.restoreParty;
+          delete app.restoreDb;
+          delete app.restoreLanguage;
+        }
+        result.textContent += `\n\n${passed} tests passed.`;
+        document.body.dataset.result = 'passed';
+      } catch (error) {
+        result.textContent += `\nFAIL ${error.message}`;
+        document.body.dataset.result = 'failed';
+        console.error(error);
+      }
+    });
+    frame.src = '../index.html?fund-tests=' + Date.now();
+  </script>
+</body>
+</html>
