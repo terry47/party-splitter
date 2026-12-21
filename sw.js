@@ -1,5 +1,5 @@
 // Bump this name whenever the cached application assets change.
-const CACHE_NAME = 'party-splitter-static-v3';
+const CACHE_NAME = 'party-splitter-static-v4';
 const CACHE_PREFIX = 'party-splitter-static-';
 const ASSETS = ['./', './index.html', './manifest.json', './icon-192.png', './icon-512.png'];
 const ASSET_URLS = ASSETS.map(path => new URL(path, self.registration.scope).href);
@@ -7,7 +7,8 @@ const APP_ROOT = new URL('./', self.registration.scope);
 const APP_INDEX = new URL('./index.html', self.registration.scope);
 
 self.addEventListener('install', event => {
-  event.waitUntil(caches.open(CACHE_NAME).then(cache => cache.addAll(ASSETS)));
+  const requests = ASSETS.map(path => new Request(new URL(path, self.registration.scope), { cache: 'reload' }));
+  event.waitUntil(caches.open(CACHE_NAME).then(cache => cache.addAll(requests)));
 });
 
 self.addEventListener('activate', event => {
