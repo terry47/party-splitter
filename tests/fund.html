@@ -76,6 +76,21 @@
           app.alert = () => {};
           app.renderAll();
           const doc = app.document;
+          test('text entry controls stay at least 16px and respect larger text settings', () => {
+            const controls = doc.querySelectorAll('input[type="text"], input[type="number"], select, textarea');
+            const previousSize = doc.documentElement.style.fontSize;
+            try {
+              for (const [rootSize, minimum] of [['12px', 16], ['20px', 20]]) {
+                doc.documentElement.style.fontSize = rootSize;
+                controls.forEach(control => {
+                  check(parseFloat(app.getComputedStyle(control).fontSize) >= minimum,
+                    `${control.id || control.tagName} is smaller than ${minimum}px`);
+                });
+              }
+            } finally {
+              doc.documentElement.style.fontSize = previousSize;
+            }
+          });
           test('install help is optional, localized, and does not change party data', () => {
             const before = JSON.stringify(app.testParty);
             const button = doc.getElementById('pwaInstallButton');
